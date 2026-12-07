@@ -6,6 +6,12 @@ Public repo: technical facts only, no keys, accounts or client details.
 
 ## Confirmed
 
+### Supabase warned it would pause the project although the keep-alive ran every day (2026-12-07)
+- **Symptom:** Supabase's email of 2026-12-07 06:42 UTC: the project "has not seen sufficient activity for more than 7 days" and "is scheduled to be paused in the near future". The project itself was still `ACTIVE_HEALTHY` (Management API).
+- **Cause:** the keep-alive made ONE read a day, and nobody used the app from Dec 1 to Dec 7 (0 sign-ins, 0 AI calls, 0 new pieces in the database). Supabase's own counts (`usage.api-counts`, Management API) show it: Dec 1 rest 25, auth 32, storage 36 (real use), then Dec 2 to Dec 7 rest 1, auth 0, storage 0 each day. Its pausing page asks for "a few user requests to the database each day" and names no number. Dec 1's 93 requests fell within the 7 days before the email and it still came: one busy day did not make up for six days of a single request.
+- **Ruled out:** the cron not running (the Dec 7 run at 09:17 UTC answered 200 in `vercel logs`, and Supabase counted its request every day); `CRON_SECRET` missing (a 401 would have logged, and Supabase would have counted nothing).
+- **Fix:** the job runs every 3 hours (`17 */3 * * *`, Vercel Pro allows it; Hobby would refuse anything more often than daily at deploy) and each run makes four read-only requests: the database as the server and as a signed-out visitor (RLS shows it no rows, the query still runs), the sign-in API (one user) and the storage API (one file name). 8 runs, 32 requests a day. A failing request returns 500 and reaches Sentry as an error, so a broken keep-alive no longer stays silent until the next pause email. Supabase Pro ($25 a month) is the only way to remove pausing altogether: the owner's call.
+
 ### Style Me sent no outfit on Comfort Day at home: the only bottom shown was tailored (2026-11-21, found by the stress sweep)
 - **Symptom:** "period" (Comfort Day) at home answered 200 with no outfit (`ai_error`: "try again", the use given back) once in the 2026-11-21 sweep. Its `ai_calls` row: `ship_path: none`, both attempts dropped for "comfort-day mood + tailored piece ("Black wool trousers")". The same request run alone shipped 8 of 8.
 - **Cause:** the freshness ban hides the anchors of the last 10 shown outfits when their category holds 3+ pieces, and brings a category back only when ALL its pieces got hidden. The e2e wardrobe has three bottoms: jeans, an elastic-waist pleated skirt and plain wool trousers. With the jeans and the skirt in the last 10 outfits and the trousers not, the trousers were the only bottom the prompt showed. Comfort Day bans them, but only in the validator and the fallback gate. Reproduced by setting the account's `recent-suggestions` list to that state (and restoring it): the model's first answer took the trousers 8 times in 8 (its own pick, no fix applied), the regenerate found the wrap dress every time, so each such request paid a second Gemini call, and in the sweep the regenerate took the trousers again.
@@ -90,7 +96,7 @@ Public repo: technical facts only, no keys, accounts or client details.
 ### Whole app down: Supabase project paused (found 2026-10-09, fixed 2026-10-15)
 - **Symptom:** the site shell loads, login and every data call fail.
 - **Cause:** the Supabase project is on the free plan, which pauses after 7 days without activity.
-- **Fix:** restored on the free plan; `vercel.json` runs a daily cron on `/api/cron/keepalive` (one-row read, `CRON_SECRET`), live once deployed.
+- **Fix:** restored on the free plan; `vercel.json` runs a daily cron on `/api/cron/keepalive` (one-row read, `CRON_SECRET`), live once deployed. One read a day turned out not to be enough: see the 2026-12-07 entry above (every 3 hours, four requests a run).
 
 ### Every background removal killed on Vercel (2026-10-15)
 - **Symptom:** `/api/items/normalize` returns 500 after ~22 s; logs say "instance was killed because it ran out of available memory".

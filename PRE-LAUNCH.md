@@ -12,7 +12,7 @@ Running list of what's done and what remains before full public launch (vs. frie
 ## ✅ Done
 
 ### Infrastructure
-- [x] Supabase project `oiefqivxuchsskfujopd` (us-west-2, Free tier; region checked 2026-10-17 through the Management API). Vercel functions run next to it in `pdx1`, and the daily `/api/cron/keepalive` stops the free plan's 7-day idle pause
+- [x] Supabase project `oiefqivxuchsskfujopd` (us-west-2, Free tier; region checked 2026-10-17 through the Management API). Vercel functions run next to it in `pdx1`, and `/api/cron/keepalive` (every 3 hours, four requests a run, since 2026-12-07: once a day drew a pause warning) stops the free plan's idle pause
 - [x] Multi-tenant schema with Row Level Security on every table
 - [x] Per-user storage bucket (`clothing-images`) with folder-level RLS
 - [x] Wife's wardrobe migrated from Vercel KV → Supabase (45 items)
