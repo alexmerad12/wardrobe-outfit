@@ -4,8 +4,9 @@ import { useState, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
-import { GoogleSignInButton } from "@/components/google-signin-button";
-import { AppGoogleSignInButton, useAppGoogleSignIn } from "@/components/app-google-sign-in";
+import { GoogleSignInBlock } from "@/components/google-sign-in-block";
+import { useAppGoogleSignIn } from "@/components/app-google-sign-in";
+import { ConfirmEmailStep } from "@/components/confirm-email-step";
 import { AuthShell } from "@/components/auth-shell";
 import { PasswordInput } from "@/components/password-input";
 import { BrandedName } from "@/components/brand/branded-name";
@@ -28,14 +29,16 @@ function LoginForm() {
   // (English-only and often technical — audit Group D). /auth/callback
   // and /auth/confirm redirect failures here as /login?error=..., which
   // this page never displayed before (audit P2).
-  const [error, setError] = useState<string | null>(() => {
-    const param = searchParams.get("error");
-    if (!param) return null;
-    // The invite gate sends a specific code; everything else gets the
-    // generic OAuth-failed line.
-    return param === "invite_only" ? "auth.inviteOnly" : "auth.oauthFailed";
-  });
+  const [error, setError] = useState<string | null>(() =>
+    searchParams.get("error") ? "auth.oauthFailed" : null
+  );
   const [loading, setLoading] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+
+  function openApp() {
+    router.push(next);
+    router.refresh();
+  }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -48,14 +51,34 @@ function LoginForm() {
       password,
     });
 
+    // The right password for an account whose email was never confirmed: ask
+    // for the code instead of saying no.
+    if (error?.code === "email_not_confirmed") {
+      setConfirming(true);
+      setLoading(false);
+      return;
+    }
+
     if (error) {
       setError(authErrorKey(error.message));
       setLoading(false);
       return;
     }
 
-    router.push(next);
-    router.refresh();
+    openApp();
+  }
+
+  if (confirming) {
+    return (
+      <AuthShell eyebrow="Your AI stylist">
+        <ConfirmEmailStep
+          email={email}
+          password={password}
+          onConfirmed={openApp}
+          onBack={() => setConfirming(false)}
+        />
+      </AuthShell>
+    );
   }
 
   return (
@@ -65,24 +88,9 @@ function LoginForm() {
         <BrandedName template={t("auth.signInToLinette")} scriptClassName="text-lg" />
       </p>
 
-      {/* The website's Google button. In the Android app Google refuses its
-          web sign-in inside the WebView: an app build with the browser plugin
-          opens it in a Chrome tab (next block); version 15 of the app has no
-          plugin, and the line under the form tells Google accounts how to
-          get in there (src/lib/native-shell.ts, .web-only / .shell-only). */}
-      <div className="web-only">
-        <GoogleSignInButton next={next} variant="brand" />
-
-        <div className="auth-divider">{t("auth.or")}</div>
-      </div>
-
-      {appGoogle && (
-        <div className="shell-only">
-          <AppGoogleSignInButton next={next} />
-
-          <div className="auth-divider">{t("auth.or")}</div>
-        </div>
-      )}
+      {/* Version 15 of the Android app can't show it: the line under the form
+          tells Google accounts how to get in there. */}
+      <GoogleSignInBlock next={next} />
 
       <form onSubmit={handleSubmit} className="space-y-3">
         <div>

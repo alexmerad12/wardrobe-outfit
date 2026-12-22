@@ -109,8 +109,28 @@ test("the app shows no Google button and tells Google accounts how to get in; a 
     }
     // The way in that works in both: email and password.
     await expect(page.locator('input[type="email"]')).toBeVisible();
+
+    // Creating an account follows the same rule.
+    await page.goto("/signup");
+    await expect(page.locator('input[type="email"]')).toBeVisible();
+    if (inApp) await expect(google).toBeHidden();
+    else await expect(google).toBeVisible();
     await context.close();
   }
+});
+
+test("an app build with the browser plugin offers Google for a new account too, in a Chrome tab", async ({ browser }) => {
+  const page = await appPage(browser, { browser: true });
+  await page.goto("/signup");
+  // One button: the website's stays hidden in the app.
+  const google = page.getByRole("button", { name: /Continue with Google|Continuer avec Google/ });
+  await expect(google).toHaveCount(1);
+  await google.click();
+  await expect.poll(async () => (await probe(page)).filter((c) => c.plugin === "Browser").length).toBe(1);
+  const opened = new URL(String((await probe(page)).find((c) => c.plugin === "Browser")?.options?.url));
+  expect(opened.searchParams.get("provider")).toBe("google");
+  expect(opened.searchParams.get("redirect_to")).toBe(new URL("/auth/app-return?next=%2F", page.url()).toString());
+  await page.context().close();
 });
 
 test("an app build with the browser plugin opens Google's sign-in in a Chrome tab, and its return link finishes on the site", async ({
