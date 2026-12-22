@@ -5,7 +5,7 @@ RevenueCat in between. Google forbids any other payment inside an app, so in the
 never opens.
 
 The code is on main since 2026-11-16 (it was built on the branch `play-billing`) and is **switched off until three
-settings exist** (section 4, step 5): without them the app's paywall says subscriptions are not available in this
+settings exist** (section 4, steps 3 and 4): without them the app's paywall says subscriptions are not available in this
 version, with no way to pay at all (better than Stripe, which Google forbids in the app), the webhook answers 500 and
 the sync route 503. Nothing changes on the website. Turn the settings on while the app is only in internal testing,
 then the phone test of section 5 must pass before the first production release. **Not yet proven: a real test purchase
@@ -64,14 +64,29 @@ keeps 15% of subscriptions.
 ## 3. What only the owner can open (in this order)
 
 1. **Play Console** organization account (owner account hello@linette.app). Then, in it, a **payments profile**
-   (the merchant account that receives the money: bank details and tax information, his to type).
-2. **RevenueCat** account (free until US$2,500 of tracked revenue a month, then 1%): a project "Linette" with one
-   Google Play app, package `app.linette`.
-3. **A Google Cloud service account** that lets RevenueCat read purchases: created in the Google Cloud project
-   linked to the Play Console, with the Pub/Sub Admin and Monitoring Viewer roles, invited in Play Console (Users and
-   permissions) with "View financial data" and "Manage orders and subscriptions", its JSON key uploaded to
-   RevenueCat. Google can take up to 36 hours to accept the key. (Roles and permissions as remembered from
-   RevenueCat's "Google Play service credentials" guide: re-read that page when doing it, the list changes.)
+   (the merchant account that receives the money: bank details and tax information, his to type). Both exist; the
+   payout bank account is still missing (needed to be paid, not to sell).
+2. **RevenueCat** account under hello@linette.app: he types the password. Free until US$2,500 of tracked revenue a
+   month, then 1%; no card is asked for and webhooks are included (read 2026-12-22). Everything inside it is made by
+   `scripts/revenuecat/setup.mjs` (section 4).
+3. **A Google Cloud service account** that lets RevenueCat read purchases. From RevenueCat's "Google Play service
+   credentials" guide, re-read 2026-12-22:
+   - In a Google Cloud project of hello@linette.app, turn on three APIs: Google Play Android Developer
+     (`androidpublisher`), Google Play Developer Reporting (`playdeveloperreporting`) and Cloud Pub/Sub (`pubsub`).
+   - Make a service account with the roles Pub/Sub Editor (Pub/Sub Admin if the topic of section 4, step 7 cannot be
+     made) and Monitoring Viewer, and a JSON key for it.
+   - Play Console > Users and permissions: invite the key's `client_email` for the app Linette only, with "View app
+     information", "View financial data, orders, and cancellation survey responses" and "Manage orders and
+     subscriptions". (The guide's fourth, "Manage store presence", lets RevenueCat create products in Google Play: ours
+     exist already.)
+   - RevenueCat > the Google Play app > Service Account Credentials JSON: upload the key, then delete the local file.
+   - Google can take up to 36 hours to accept it. Editing a subscription's description in the Console, saving, then
+     putting it back can make it immediate (the guide: "not guaranteed to work").
+   - A Google Cloud organization made on or after 2024-05-03 may refuse service accounts, their keys or outside
+     members by default (`iam.disableServiceAccountCreation`, `iam.disableServiceAccountKeyCreation`,
+     `iam.allowedPolicyMemberDomains`). A project outside any organization has none of these.
+   - RevenueCat's tool can do this part by itself (`setup google`, marked experimental), but it asks for access to
+     everything in the Google Cloud account through a sign-in Google flags as unverified: not used.
 
 ## 4. Setup, once those exist (Claude does these with him)
 
@@ -82,19 +97,37 @@ keeps 15% of subscriptions.
    `trial-7d` on `annual`; the other countries' prices are Google's conversions (US weekly US$4.89). Step 1 was
    already done: version 18 carries RevenueCat's plugin and its billing library. In the Console in French, price
    fields want a decimal comma ("6,99").
-3. RevenueCat: add the two products, the entitlement `premium` attached to both, the default offering with the two
-   packages. Customers > transfer behaviour: keep the default (a restore moves the purchase to the account that
-   restores it).
-4. RevenueCat webhook: URL `https://linette.app/api/revenuecat/webhook`, an Authorization value made for it.
-5. Vercel environment, production and preview: `REVENUECAT_SECRET_KEY` (a secret API key of the project),
-   `REVENUECAT_WEBHOOK_AUTH` (the same value as in step 4), `NEXT_PUBLIC_REVENUECAT_ANDROID_KEY` (the PUBLIC Google
-   key, "goog_..."). The public key is read at build time: redeploy after adding it.
-6. Play Console > License testing: add the owner's Google account, so test purchases cost nothing and renew every
-   few minutes.
+3. `node scripts/revenuecat/setup.mjs` makes the RevenueCat side: the project, the Google Play app, the two products,
+   the entitlement `premium` attached to both, the default offering with its two packages, and the webhook
+   (`https://linette.app/api/revenuecat/webhook`) with an Authorization value made for it. It puts the PUBLIC Google
+   key ("goog_...") and the webhook's value on Vercel, production and preview (`NEXT_PUBLIC_REVENUECAT_ANDROID_KEY`,
+   `REVENUECAT_WEBHOOK_AUTH`). It looks first and creates only what is missing; `--look` changes nothing. It works
+   through RevenueCat's own command-line tool, which the owner signs in once in his browser: that login can do
+   everything on the account, so sign it out at the end (both commands are at the top of the script). Customers >
+   transfer behaviour: keep the default (a restore moves the purchase to the account that restores it).
+4. The server's key, `REVENUECAT_SECRET_KEY`: in RevenueCat, Project settings > API keys > new secret key, version
+   **V1**, made and copied by the owner. Our server speaks API v1 and a V2 key is refused there (403, code 7723);
+   RevenueCat's API and tool only make V2 keys. Then `node scripts/revenuecat/setup.mjs --server-key` takes it from
+   the clipboard, tries it on RevenueCat, puts it on Vercel and clears the clipboard. If a new project offers no V1
+   key, `src/lib/play-billing-server.ts` has to move to API v2.
+5. Redeploy: the public key is read when the site is built. Then two checks: the webhook's test event from
+   RevenueCat's dashboard answers 200 (the Authorization value is right; it says nothing about the key), and
+   `POST /api/play/sync` as a signed-in account answers without an error (the key works).
+6. Play Console > License testing: add the owner's Google account (tick the list, save), so test purchases cost
+   nothing.
+7. Real-time notifications, so a cancellation reaches us in minutes: RevenueCat > the Google Play app > Google
+   developer notifications > Connect to Google, copy the topic; Play Console > Monetize with Play > Monetization
+   setup: paste it, "Subscriptions, voided purchases, and all one-time products", save, "Send test notification".
+   RevenueCat then shows when it last received one. Leave "Track new purchases from server-to-server notifications"
+   off.
 
 ## 5. The test that must pass before this goes to main
 
-On a real phone, with the internal-testing build installed from Google Play and a license-tester Google account:
+On a real phone, with the internal-testing build installed from Google Play and a license-tester Google account. From
+RevenueCat's sandbox guide: the phone has a screen lock (a PIN), the tester has opened the internal test's opt-in
+link, and only ONE of the phone's Google accounts is a license tester (several accounts can make a test purchase
+fail: if it does, sign the others out for the test). A test weekly plan renews every 5 minutes and a yearly one every
+30 minutes, 6 times at most.
 
 1. A new Linette account reaches the paywall: Google Play's prices show, the annual plan offers the free week, the
    weekly plan offers none.
@@ -129,7 +162,16 @@ Proven (2026-11-13, a local production build):
   no advertising id. The first run of the branch failed one check (the page had not shrunk 1.2 s after the keyboard
   opened): timing on the runner, the check now waits for it (`known-root-causes.md`).
 
+Proven (2026-12-22, no RevenueCat account yet):
+- `scripts/revenuecat/setup.mjs`, played against stand-ins for RevenueCat's tool, its API and Vercel's: an empty
+  account, one left half-finished, and one already complete (nothing made twice). With an empty clipboard,
+  `--server-key` stops and says so.
+- Every API v1 call the server makes is still in RevenueCat's reference. A wrong key answers 401 (code 7225).
+
 NOT proven, and why:
+- `setup.mjs` against the real account, and `--server-key` with a real key.
+- `product_plan_identifier`, which the code reads to tell weekly from annual: the reference's sample answer does not
+  show it. Check it on the first real one.
 - Anything against a real RevenueCat project: the shape of its real answers (the code follows the API v1 reference),
   the webhook's delivery, the cancel call used by account deletion (the reference shows an order id like
   `GPA.3309-9122-6177-45730`; the code strips the `..N` renewal suffix, which is an assumption).

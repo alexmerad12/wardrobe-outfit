@@ -146,7 +146,10 @@ lazy photos load.
 - App category: Lifestyle. Tags: chosen in the Console from Google's list (wardrobe, fashion, style).
 - Contact email: hello@linette.app. Website: https://linette.app. No phone number.
 - Privacy policy: https://linette.app/privacy.
-- Countries (the owner's answer, 2026-11-13): Canada, the United States, France, and the other English-speaking
+- **Countries of the first release (the owner's yes, 2026-12-22): Canada, the United States, Australia and New
+  Zealand.** France, the United Kingdom and Ireland wait for the privacy work below. They are chosen on the
+  production track (Production, Countries / regions).
+- The full list he wants (his answer, 2026-11-13): Canada, the United States, France, and the other English-speaking
   countries: the United Kingdom, Ireland, Australia, New Zealand. Google converts the price per country and collects
   the sales tax or VAT itself. What France, Ireland and the UK add:
   - Google shows the trader's details on the listing in the EU (the organization's legal name, address, email and
@@ -223,7 +226,11 @@ None of it is processed "ephemerally" in Google's sense except the position sent
    environment (`android/app/build.gradle`: `ANDROID_KEYSTORE_FILE`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`,
    `ANDROID_KEY_PASSWORD`). Until it exists the workflow builds the release bundle unsigned.
 3. Upload the bundle to internal testing first (the owner's own phone), then production. An organization account is
-   not subject to the 12-testers-for-14-days rule that applies to new personal accounts.
+   not subject to the 12-testers-for-14-days rule that applies to new personal accounts. Version 18 (1.0.0), on
+   internal testing since 2026-11-19, can be promoted to production as it is: nothing native changed since. The
+   order: the purchase test of `docs/play-billing.md` (section 5) passes, the phone of step 5 below is replaced, then
+   the countries of section 3, the release and Google's review. Managed publishing is off: what Google approves is
+   public at once.
 4. Release notes, first version. English: "First version of Linette for Android." French: "Première version de
    Linette pour Android."
 5. Before the production release (the owner's ask, 2026-11-16): the developer account's public phone, set at signup,
