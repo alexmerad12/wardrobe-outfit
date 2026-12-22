@@ -1,4 +1,4 @@
-import { createClient, type Session } from "@supabase/supabase-js";
+import { createClient, type Session, type SupabaseClient } from "@supabase/supabase-js";
 import { createServerClient } from "@supabase/ssr";
 
 // Two runs signing the same account in at once (two sessions on this PC, or a
@@ -31,14 +31,12 @@ function rateLimitError(cause: unknown): Error {
 }
 
 // Signs a DEDICATED test account in without a password: the Supabase admin
-// API mints a magic link (nothing is emailed), verifyOtp turns it into a
-// session, and @supabase/ssr writes the same auth cookies the login form
-// would. Lets the harness run with no password stored anywhere. Needs
+// API mints a magic link (nothing is emailed) and verifyOtp turns it into a
+// session. Lets the harness run with no password stored anywhere. Needs
 // SUPABASE_SECRET_KEY, which .env.local already carries for scripts.
-export async function mintSessionCookies(
-  email: string,
-  baseURL: string
-): Promise<{ name: string; value: string; url: string }[]> {
+async function mintSession(
+  email: string
+): Promise<{ url: string; publishableKey: string; session: Session; client: SupabaseClient }> {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const publishableKey = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
   const secretKey = process.env.SUPABASE_SECRET_KEY;
@@ -71,7 +69,22 @@ export async function mintSessionCookies(
     if (otpErr || !otp.session) throw otpErr ?? new Error("verifyOtp returned no session");
     session = otp.session;
   }
+  return { url, publishableKey, session, client: anon };
+}
 
+// A Supabase client signed in as the test account, for a check that talks to
+// Supabase directly instead of going through the app's pages.
+export async function signedInClient(email: string): Promise<SupabaseClient> {
+  return (await mintSession(email)).client;
+}
+
+// The same sign-in as the auth cookies the login form would write
+// (@supabase/ssr writes them).
+export async function mintSessionCookies(
+  email: string,
+  baseURL: string
+): Promise<{ name: string; value: string; url: string }[]> {
+  const { url, publishableKey, session } = await mintSession(email);
   const jar = new Map<string, string>();
   const ssr = createServerClient(url, publishableKey, {
     cookies: {

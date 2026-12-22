@@ -266,6 +266,7 @@ drop policy if exists "upload own images" on storage.objects;
 drop policy if exists "delete own images" on storage.objects;
 drop policy if exists "update own images" on storage.objects;
 drop policy if exists "public read images" on storage.objects;
+drop policy if exists "read own images" on storage.objects;
 
 create policy "upload own images" on storage.objects for insert
   with check (bucket_id = 'clothing-images' and auth.uid()::text = (storage.foldername(name))[1]);
@@ -276,5 +277,8 @@ create policy "delete own images" on storage.objects for delete
 create policy "update own images" on storage.objects for update
   using (bucket_id = 'clothing-images' and auth.uid()::text = (storage.foldername(name))[1]);
 
-create policy "public read images" on storage.objects for select
-  using (bucket_id = 'clothing-images');
+-- Never an open SELECT here: it lets anyone LIST every file of the bucket.
+-- The public photo addresses don't need one
+-- (supabase-migration-photo-listing.sql).
+create policy "read own images" on storage.objects for select
+  using (bucket_id = 'clothing-images' and auth.uid()::text = (storage.foldername(name))[1]);
