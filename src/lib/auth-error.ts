@@ -8,7 +8,10 @@ const PATTERNS: [RegExp, string][] = [
   [/email not confirmed/i, "auth.errEmailNotConfirmed"],
   [/already registered|already been registered/i, "auth.errAlreadyRegistered"],
   [/password should be at least|password is too short/i, "auth.errWeakPassword"],
-  [/rate limit|once every|too many requests/i, "auth.errRateLimited"],
+  // A typed code (ConfirmEmailStep). An emailed link says "Email link is
+  // invalid or has expired" instead.
+  [/token has expired or is invalid/i, "auth.errWrongCode"],
+  [/rate limit|once every|only request this|too many requests/i, "auth.errRateLimited"],
   [/invalid email|unable to validate email/i, "auth.errInvalidEmail"],
 ];
 

@@ -189,7 +189,8 @@ users can ask for deletion (yes, https://linette.app/delete-account). The option
 deleting the account: yes (a piece, an outfit or a trip can each be deleted in the app, and deleting a piece removes
 its photos from storage too). Account creation: username and password, or Google sign-in from an app build with the
 browser plugin (built 2026-11-19; version 15 hides Google's web sign-in in the
-app).
+app). The code emailed at sign-up checks the address once and is never asked for again at sign-in: it changes neither
+answer.
 
 The Console enforces an order: App access (the reviewer sign-in) must be saved before Target audience opens, and
 the Data safety form cannot be submitted before Target audience is done (seen 2026-11-16).

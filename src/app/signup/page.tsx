@@ -4,13 +4,8 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
-// import { GoogleSignInButton } from "@/components/google-signin-button";
-//   Hidden on /signup intentionally: Google sign-in here would let
-//   anyone with the URL bypass the invite-only beta gate by auto-
-//   creating a Supabase user. The /login page DOES show this button
-//   so existing users (including those who originally signed up via
-//   Google) can come back. Restore here only after launch when
-//   open signups are intended.
+import { GoogleSignInBlock } from "@/components/google-sign-in-block";
+import { ConfirmEmailStep } from "@/components/confirm-email-step";
 import { AuthShell } from "@/components/auth-shell";
 import { PasswordInput } from "@/components/password-input";
 import { useLocale } from "@/lib/i18n/use-locale";
@@ -25,6 +20,11 @@ export default function SignUpPage() {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [checkEmail, setCheckEmail] = useState(false);
+
+  function openApp() {
+    router.push("/onboarding");
+    router.refresh();
+  }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -51,12 +51,20 @@ export default function SignUpPage() {
 
     // If email confirmation is OFF, the user is already logged in.
     if (data.session) {
-      router.push("/onboarding");
-      router.refresh();
+      openApp();
       return;
     }
 
-    // Otherwise, Supabase sent a confirmation email.
+    // An email that already has an account: with confirmation on, Supabase
+    // answers as if it had signed up, but with no identity and without
+    // sending anything. The person would wait for a code that never comes.
+    if (data.user?.identities?.length === 0) {
+      setError(t("auth.errAlreadyRegistered"));
+      setLoading(false);
+      return;
+    }
+
+    // Otherwise, Supabase emailed a code.
     setCheckEmail(true);
     setLoading(false);
   }
@@ -64,11 +72,12 @@ export default function SignUpPage() {
   if (checkEmail) {
     return (
       <AuthShell eyebrow="Your AI stylist">
-        <h2>{t("auth.checkInbox")}</h2>
-        <p className="auth-sub">{t("auth.confirmationSent", { email })}</p>
-        <p className="auth-foot-note">
-          <Link href="/login" className="auth-link">{t("auth.backToSignIn")}</Link>
-        </p>
+        <ConfirmEmailStep
+          email={email}
+          password={password}
+          onConfirmed={openApp}
+          onBack={() => setCheckEmail(false)}
+        />
       </AuthShell>
     );
   }
@@ -78,8 +87,7 @@ export default function SignUpPage() {
       <h2>{t("auth.createYourAccount")}</h2>
       <p className="auth-sub">{t("auth.wardrobeTagline")}</p>
 
-      {/* <GoogleSignInButton variant="brand" />
-      <div className="auth-divider">{t("auth.or")}</div> */}
+      <GoogleSignInBlock next="/" />
 
       <form onSubmit={handleSubmit} className="space-y-3">
         <div>
