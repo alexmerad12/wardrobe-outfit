@@ -73,7 +73,7 @@ Running list of what's done and what remains before full public launch (vs. frie
 - [x] ~~Deep link for that sign-in, Android~~: `app.linette://auth/callback`, handed only to this app (`docs/android-shell-plan.md`). iOS: Universal Links, with its own wrap.
 - [ ] App icons and splash screens, iOS (Android's are done: `scripts/android-icons.mjs`).
 - [x] ~~Hide the Profile "Install Linette" card inside the store app~~: done 2026-11-13 (`isShellUserAgent` in `install-prompt.tsx`).
-- [x] ~~Dark mode in the store app~~: the shell's theme is a DayNight one, and on the Android 15 emulator a switch of the phone to dark and back reached the open page (2026-11-13). Still worth one look on the Pixel in both modes before the first upload.
+- [x] ~~Dark mode in the store app~~: the shell's theme is a DayNight one, and on the Android 15 emulator a switch of the phone to dark and back reached the open page (2026-11-13). Still worth one look on the Pixel in both modes, during the purchase test.
 - [x] ~~Google Play's Data safety form~~: sent 2026-11-26 and approved the same day (`docs/play-store-listing.md`, section 5).
 - [ ] Apple's privacy labels (the answers are in the same section).
 - [ ] TestFlight / Play Internal Testing builds to 2–3 friends before public submission.
@@ -82,7 +82,8 @@ Running list of what's done and what remains before full public launch (vs. frie
 - [x] ~~A public account-deletion URL (Play)~~ — done 2026-11-09: `https://linette.app/delete-account` (EN/FR). ~~18+ in the terms and at sign-up~~ — done the same day (Gemini's API terms require 18+).
 - [x] ~~Gemini consent screen (Apple 5.1.2(i)) and the 18+ confirmation~~ — done 2026-11-09: `/consent`, once per account, before the paywall and before any AI call. ~~Approximate location only~~ — done the same day: positions are rounded to about 11 km before they leave the phone, so Play's Data safety form can say "approximate location".
 - [x] ~~Report button on AI output (Play AI policy)~~ — done 2026-11-09: "Report this result" under the outfit, the try-on and the packing results, saved in `ai_reports`, listed in `/admin`, "offensive" also emailed to hello@linette.app.
-- [ ] Still needed for the stores, outside the web app: a reviewer demo account with an active entitlement, the screenshots (both wait on which wardrobe may be shown publicly), entering Play's forms from `docs/play-store-listing.md` (answers, texts, icon and feature graphic are ready), and a Mac with Xcode 26 for iOS builds.
+- [x] ~~Outside the web app, for Google Play: the reviewer's account, the screenshots, the Console's forms~~: done, approved with Google's first review on 2026-11-26 (`docs/play-store-listing.md`).
+- [ ] The same for Apple, plus a Mac with Xcode 26 for iOS builds.
 
 ### Subscriptions
 - [x] Web billing LIVE on Stripe (checkout, webhook, billing portal; CLAUDE.md "Billing (Stripe)"): CA$6.99/week, or CA$79.99/year with a 7-day trial on a first subscription (the trial moved from the weekly plan to the yearly one on 2026-11-26; the yearly price was CA$59.99 until 2026-11-13). Accounts created before 2026-06-12 are grandfathered free. No real subscribers yet.
@@ -99,9 +100,9 @@ Running list of what's done and what remains before full public launch (vs. frie
 ### Polish
 - [x] ~~First-run UX for empty accounts~~ — done: 4-step onboarding wizard + dedicated empty-wardrobe home state with add-item CTAs.
 - [x] ~~Error feedback for failed uploads / saves~~ — done (June audit, C2/C3): every mutation checks the response; loads distinguish error-from-empty with retry; upload tiles show localized errors.
-- [x] ~~Loading skeletons~~ — done on home / wardrobe / suggest / favorites (profile stats still flash 0 → real; minor, in the audit's deferred list).
+- [x] ~~Loading skeletons~~ — done on home / wardrobe / suggest / favorites, and on Profile since 2026-11-16 (a placeholder instead of 0 while the numbers load).
 - [x] ~~og:image / twitter:card~~ — done: `opengraph-image.png` + `twitter-image.png` + metadata in `layout.tsx`.
-- [ ] SEO remainder: `sitemap.xml` + `robots.txt` (Next file conventions; ~15 min — only matters for public discoverability, not for the invite beta).
+- [x] ~~SEO remainder: `sitemap.xml` + `robots.txt`~~: live since 2026-11-09 (`src/app/sitemap.ts`, `src/app/robots.ts`).
 
 ---
 

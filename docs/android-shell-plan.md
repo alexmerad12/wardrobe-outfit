@@ -87,7 +87,8 @@ Google's policy notice of 2026-12-14 holds two rules that version 18, prepared f
   site rounds every position to about 11 km. `MainActivity` now asks the question itself, for the approximate one only.
   On a phone that updates from version 18 the worst case is being asked once more (not tried).
 
-What proves it (`scripts/android/bundle-check.mjs` on the bundle, then the emulators, runs 19 and 20):
+What proves it (`scripts/android/bundle-check.mjs` on the bundle, then the emulators; version 21, built from main, run
+52835374266):
 - Android 15, 36 of 36 checks on the SHRUNK app: the 29 of before; the question names the "approximate location"; a no
   reaches the page; a yes gives it a position (45.4955, -73.5665, accurate to 2,000 m, for a phone placed at 45.5017,
   -73.5673); no second question; RevenueCat's library starts, reaches its server and reads the refusal of a made-up

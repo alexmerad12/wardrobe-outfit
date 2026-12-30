@@ -230,8 +230,9 @@ None of it is processed "ephemerally" in Google's sense except the position sent
 3. Upload the bundle to internal testing first (the owner's own phone), then production. An organization account is
    not subject to the 12-testers-for-14-days rule that applies to new personal accounts. **Don't publish version 18**
    (1.0.0, on internal testing since 2026-11-19): it misses two of Google's 2027 rules
-   (`docs/android-shell-plan.md`, "Google Play's 2027 rules"). The version to publish is the first one built from main
-   after them (the signed bundle is the artifact `linette-release-aab-<run>` of the Android workflow, kept 30 days).
+   (`docs/android-shell-plan.md`, "Google Play's 2027 rules"). **The version to publish is 21**, built from main on
+   2026-12-30 (run 52835374266, commit 8e6ba2a). Its signed bundle is the artifact `linette-release-aab-21` of the
+   Android workflow, kept until 2027-01-29: past that, run the workflow again, it makes a higher version of the same app.
    The order: that version on internal testing, the purchase test of `docs/play-billing.md` (section 5) passes on it,
    the phone of step 5 below is replaced, then the countries of section 3, the release and Google's review. Managed
    publishing is off: what Google approves is public at once.
