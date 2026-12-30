@@ -20,9 +20,8 @@ function getBypassEmails(): Set<string> {
 
 // The email must be confirmed: otherwise anyone could sign up with an
 // allowlisted address nobody has registered yet and skip the paywall and
-// every cap. (Today every allowlisted address is registered, checked
-// 2026-10-15, and confirmation is still off, so this is defense in depth
-// that becomes load-bearing once "Confirm email" is turned on.)
+// every cap. Load-bearing since 2026-12-30, when Supabase's "Confirm email"
+// was turned on: an address can be on the list before its owner signs up.
 export function isCapBypassed(
   email: string | null | undefined,
   emailConfirmed: boolean

@@ -13,6 +13,10 @@ import { assertE2EAccount, signIn } from "./auth";
 //   - start the server WITHOUT the test account in CAP_BYPASS_EMAILS
 //   - HARNESS_EMAIL=<the e2e account> npm run test:paywall
 // When the account gets through the paywall, the tests skip and say so.
+// It also runs on linette.app, whose build has the real public key since
+// 2026-12-30: E2E_BASE_URL=https://linette.app and
+// HARNESS_EMAIL=e2e-demo-wardrobe@linette.app, which production's paywall
+// stops. Nothing is bought there: the store and the sync are the test's.
 
 const APP_UA =
   "Mozilla/5.0 (Linux; Android 15; Pixel 9 Build/AP4A.250205.002; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/141.0.7390.122 Mobile Safari/537.36 LinetteAndroid/1";

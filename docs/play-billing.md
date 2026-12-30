@@ -4,16 +4,19 @@ Decided by the owner on 2026-11-13: the Android app sells the subscription itsel
 RevenueCat in between. Google forbids any other payment inside an app, so in the app the website's Stripe checkout
 never opens.
 
-The code is on main since 2026-11-16 (it was built on the branch `play-billing`) and is **switched off until three
-settings exist** (section 4, steps 3 and 4): without them the app's paywall says subscriptions are not available in this
-version, with no way to pay at all (better than Stripe, which Google forbids in the app), the webhook answers 500 and
-the sync route 503. Nothing changes on the website. Turn the settings on while the app is only in internal testing,
-then the phone test of section 5 must pass before the first production release. **Not yet proven: a real test purchase
-on a phone** (section 5).
+The code is on main since 2026-11-16 (it was built on the branch `play-billing`) and depends on three settings
+(section 4, steps 3 and 4). Without the PUBLIC key the app's paywall says subscriptions are not available in this
+version, with no way to pay at all (better than Stripe, which Google forbids in the app). Without the server's key the
+webhook answers 500 and the sync route 503. Nothing changes on the website. Turn the settings on while the app is only
+in internal testing, then the phone test of section 5 must pass before the first production release. **Not yet proven:
+a real test purchase on a phone** (section 5).
 
-**State on 2026-12-30:** the RevenueCat project exists and is complete (section 4, step 3), the public key and the
-webhook's value are on Vercel, and the household's two accounts buy for free (step 6). Missing: the server's key
-(step 4), the Google Cloud service account (section 3, item 3) and the real-time notifications (step 7).
+**State on 2026-12-30:** the RevenueCat project exists and is complete (section 4, step 3), and the household's two
+accounts buy for free (step 6). **The app's paywall is ON** since that day's 2:29 PM deploy (4ed89e5, the first build
+with the public key): `play-paywall.spec.ts` 7 of 7 on linette.app. Missing: the server's key (step 4), the Google
+Cloud service account (section 3, item 3) and the real-time notifications (step 7). **Don't buy anything in the app
+before the server's key is there:** Google would take the purchase and the account would stay locked. Nobody can run
+into it today: only the household has the app, and its accounts never see the paywall.
 
 ## 1. How it works
 
@@ -123,7 +126,8 @@ keeps 15% of subscriptions.
    the clipboard, tries it on RevenueCat, puts it on Vercel and clears the clipboard. If a new project offers no V1
    key, `src/lib/play-billing-server.ts` has to move to API v2.
 5. Redeploy: the public key is read when the site is built. Then two checks: the webhook's test event from
-   RevenueCat's dashboard answers 200 (the Authorization value is right; it says nothing about the key), and
+   RevenueCat's dashboard answers 200 (the key is set and the Authorization value is right; 500 means the key is
+   missing: the route looks for it first, seen 2026-12-30; it does not prove that the key works), and
    `POST /api/play/sync` as a signed-in account answers without an error (the key works).
 6. Play Console > Manage account > Play app settings > License testing (`/license-tester`): tick the tester list,
    save, so test purchases cost nothing. DONE 2026-12-30: the list "Household" (the owner and his wife), response
