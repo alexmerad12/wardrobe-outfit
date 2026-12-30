@@ -322,11 +322,26 @@ function packageState() {
  *  once the person agrees. MainActivity asks the question. Capacitor's own
  *  code would refuse the page before Android 12, for want of the precise
  *  permission. */
-async function checkPosition(page, sdk) {
+async function checkPosition(sdk) {
   // What the installed app declares, every library's manifest merged in.
   const declared = [...new Set([...sh(`dumpsys package ${PKG}`).matchAll(/ACCESS_\w*LOCATION/g)].map((match) => match[0]))];
   check("the app declares the approximate position only", declared.join() === "ACCESS_COARSE_LOCATION", declared.join(", ") || "none declared");
   sh("cmd location set-location-enabled true; settings put secure location_mode 3");
+
+  // A place to be, made up: Montreal. For an app that only holds the
+  // approximate permission, WebView asks Google's location service for a
+  // position from Wi-Fi and cell towers and never for the GPS (Chromium,
+  // LocationProviderGmsCore), and a GPS is all an emulator has: Android's
+  // own test providers stand in. Android 11 has no command to set them.
+  const PLACE = [45.5017, -73.5673];
+  const providers = sdk >= 31 ? ["network", "gps", "fused"] : [];
+  if (providers.length) {
+    const said = [sh(`appops set ${sh("id -u").trim()} android:mock_location allow`)];
+    for (const provider of providers) {
+      said.push(sh(`cmd location providers add-test-provider ${provider} 2>&1; cmd location providers set-test-provider-enabled ${provider} true 2>&1`));
+    }
+    note("a made-up place for the phone", said.join(" ").replace(/\s+/g, " ").trim().slice(0, 300) || `Montreal, through ${providers.join(", ")}`);
+  }
 
   const ask = () =>
     page.run(`window.__ciPosition = "waiting"; navigator.geolocation.getCurrentPosition(
@@ -334,6 +349,18 @@ async function checkPosition(page, sdk) {
       (e) => { window.__ciPosition = { code: e.code, message: e.message }; },
       { timeout: 40000, maximumAge: 60000 }); true`);
   const answer = (timeoutMs) => waitFor(page, "window.__ciPosition !== 'waiting' && window.__ciPosition", timeoutMs);
+  /** The page's answer while the phone keeps finding itself at that place. */
+  const answerThere = async (timeoutMs = 50_000) => {
+    const deadline = Date.now() + timeoutMs;
+    let answered = null;
+    while (!answered && Date.now() < deadline) {
+      for (const provider of providers) sh(`cmd location providers set-test-provider-location ${provider} --location ${PLACE.join()}`);
+      answered = await answer(2000);
+    }
+    return answered;
+  };
+  // (Android moves an approximate position by up to a few kilometres.)
+  const isThere = (position) => Math.abs(position?.latitude - PLACE[0]) < 0.1 && Math.abs(position?.longitude - PLACE[1]) < 0.1;
   const questionUp = () => /mCurrentFocus=Window\{[^}]*(permissioncontroller|packageinstaller)/i.test(focusedWindow());
   /** Waits for Android's question, taps the button with that id (the texts
    *  change between versions) and returns what the question said. */
@@ -367,31 +394,45 @@ async function checkPosition(page, sdk) {
   const refused = await answer(20_000);
   check("a no reaches the page", refused?.code === 1, JSON.stringify(refused));
 
-  // 2. Asked again, the person says yes. The place is made up (Montreal).
+  // 2. Asked again, the person says yes.
   await waitUntil(() => !questionUp(), 8000);
   await ask();
   const again = await reply("permission_allow_foreground_only_button");
-  let position = null;
-  for (let i = 0; i < 16 && !position; i++) {
-    try {
-      adb(["emu", "geo", "fix", "-73.5673", "45.5017"]);
-    } catch {
-      // The emulator's console is not there: the page then gets no position.
-    }
-    position = await answer(3000);
+  let position = await answerThere();
+  if (providers.length && again && !isThere(position)) {
+    // Google's service may keep to its own sources: the same request
+    // through Android's own location service, with Google's set aside.
+    const asked = sh("dumpsys location")
+      .split("\n")
+      .map((line) => line.trim())
+      .filter((line) => /last location|app\.linette|provider(?: \[|:)/i.test(line))
+      .slice(0, 14)
+      .join(" | ");
+    note("nothing through Google's location service", `${JSON.stringify(position)}; Android's side: ${asked.slice(0, 900)}`);
+    sh("pm disable-user --user 0 com.google.android.gms");
+    page.close();
+    sh(`am force-stop ${PKG}`);
+    launch();
+    page = await connect();
+    await waitFor(page, `location.origin === ${JSON.stringify(SITE)} && document.readyState === "complete"`, 60_000);
+    await ask();
+    position = await answerThere();
+    sh("pm enable com.google.android.gms");
   }
-  // Android 11's emulator has no source for an approximate position (its
-  // GPS counts as precise): there, "allowed but not found" is the proof
-  // that the app let the page through. Refused would be code 1.
-  const found = typeof position?.latitude === "number";
-  check("a yes gives the page a position", again && (found || (sdk < 31 && [2, 3].includes(position?.code))), JSON.stringify(position ?? "no answer"));
+  // Without a place to be found (Android 11), "allowed but not found" is
+  // the proof that the app let the page through: refused would be code 1.
+  check(
+    "a yes gives the page a position",
+    again && (providers.length ? isThere(position) : [2, 3].includes(position?.code)),
+    `${JSON.stringify(position ?? "no answer")}${providers.length ? ` for a phone at ${PLACE.join(", ")}` : " (allowed, but this emulator has nothing to find it with)"}`,
+  );
 
   // 3. The answer is remembered by Android: no second question.
   await waitUntil(() => !questionUp(), 8000);
   await ask();
   await sleep(2500);
   const askedAgain = questionUp();
-  const next = await answer(45_000);
+  const next = await answerThere();
   check("the next time Android does not ask again", !askedAgain && next && next.code !== 1, JSON.stringify(next));
 }
 
@@ -505,9 +546,12 @@ try {
   }
   // The phone is in light mode. The system launch screen, then the site's
   // own, are both black: a bright frame of the app in its first seconds
-  // would be an empty white window between them.
+  // would be an empty white window between them. (Not with "position": a
+  // WebView that old draws the site without its styles, black launch screen
+  // included.)
   const early = frames.filter((f) => f.app && f.light >= 0).slice(0, 3);
-  if (early.length === 0) note("launch flash", "not checked: no screenshot of the app's first seconds on this emulator");
+  if (only === "position") note("launch flash", "not checked on this Android");
+  else if (early.length === 0) note("launch flash", "not checked: no screenshot of the app's first seconds on this emulator");
   else check("no white flash in the first frames of a launch", early.every((f) => f.light < 90), early.map((f) => `${f.at}s:${f.light}`).join(" "));
 
   if (only === "position") {
@@ -518,8 +562,15 @@ try {
     for (let attempt = 0; attempt < 6 && !(await waitFor(page, onSite, attempt ? 15_000 : 60_000)); attempt++) {
       await page.run("(document.querySelector('a[lang=en]') || document.querySelector('a')).click()").catch(() => {});
     }
-    note("page and its browser", `${await page.run("location.href").catch((e) => e.message)} ${await page.run("navigator.userAgent").catch(() => "")}`);
-    await checkPosition(page, Number(sdk));
+    // On a WebView that old Capacitor fetches the page itself, follows the
+    // redirect to /launch and hands it over under the address "/".
+    const shown = await page
+      .run(
+        `({ address: location.href, title: document.title, words: document.body.innerText.trim().replace(/\\s+/g, " ").slice(0, 90), canvas: getComputedStyle(document.body).backgroundColor, readsLayers: "CSSLayerBlockRule" in window, browser: navigator.userAgent.replace(/^.*(Chrome\\/\\S+).*$/, "$1") })`,
+      )
+      .catch((e) => e.message);
+    note("the page and its browser", JSON.stringify(shown));
+    await checkPosition(Number(sdk));
     finish();
   }
 
@@ -725,7 +776,7 @@ try {
   await waitFor(page, splashGone, 30_000);
 
   // --- 6b. "Use my location" for the weather ---
-  await checkPosition(page, Number(sdk));
+  await checkPosition(Number(sdk));
 
   await dismissSystemDialogs();
 
@@ -928,9 +979,17 @@ function finish() {
   fs.writeFileSync(path.join(outDir, "report.txt"), `${lines.join("\n")}\n${crash ? `\n--- crash log ---\n${crash}\n` : ""}`);
   const escape = (text) => text.replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
   const passed = results.filter((r) => r.ok === true).length;
-  const annotations = [
-    `::notice title=Android emulator: ${passed} checks passed, ${failed.length} failed::${escape(lines.join("\n").slice(0, 14000))}`,
-  ];
+  // GitHub cuts an annotation after 4,096 characters: the report goes out
+  // in parts. (A comma would end the title, so there is none in it.)
+  const parts = [];
+  for (const line of lines) {
+    const text = line.slice(0, 3900);
+    if (parts.length && parts.at(-1).length + text.length < 3900) parts.push(`${parts.pop()}\n${text}`);
+    else parts.push(text);
+  }
+  const annotations = parts.map(
+    (part, i) => `::notice title=Android emulator: ${passed} checks passed and ${failed.length} failed (part ${i + 1} of ${parts.length})::${escape(part)}`,
+  );
   if (failed.length) {
     annotations.push(
       `::error title=Android emulator: ${failed.length} check(s) failed::${escape(
