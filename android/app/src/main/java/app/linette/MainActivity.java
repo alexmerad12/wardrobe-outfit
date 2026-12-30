@@ -1,25 +1,31 @@
 package app.linette;
 
+import android.Manifest;
+import android.content.pm.PackageManager;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
 import android.webkit.CookieManager;
+import android.webkit.GeolocationPermissions;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebView;
 import androidx.activity.EdgeToEdge;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.core.splashscreen.SplashScreen;
 import com.getcapacitor.BridgeActivity;
+import com.getcapacitor.BridgeWebChromeClient;
 import com.getcapacitor.BridgeWebViewClient;
 import com.getcapacitor.WebViewListener;
 
 // The whole app is the site (https://linette.app) in the phone's WebView:
 // see capacitor.config.ts at the repo root. This class only smooths the
-// first second of a launch, saves the session when the app is left, and
-// writes down why a page failed to load, and keeps the offline page out of
-// the history.
+// first second of a launch, saves the session when the app is left,
+// writes down why a page failed to load, keeps the offline page out of
+// the history, and asks for the approximate position only.
 public class MainActivity extends BridgeActivity {
 
     private static final String TAG = "Linette";
@@ -29,6 +35,10 @@ public class MainActivity extends BridgeActivity {
     private static final long LAUNCH_SCREEN_MAX_MS = 3000;
 
     private volatile boolean firstPageReady = false;
+
+    // The page waiting for the person's answer about their position.
+    private String positionOrigin;
+    private GeolocationPermissions.Callback positionCallback;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -122,6 +132,39 @@ public class MainActivity extends BridgeActivity {
                 }
             }
         );
+
+        // "Use my location" for the weather. The approximate position is all
+        // the site uses, so that is the only one the app asks for, and the
+        // only one in the manifest. Capacitor's own client asks for the
+        // precise one as well, and before Android 12 it refuses the page
+        // when that one is missing. Everything else a page can ask for
+        // (photos, the camera, dialogs) stays Capacitor's.
+        ActivityResultLauncher<String> positionQuestion = registerForActivityResult(
+            new ActivityResultContracts.RequestPermission(),
+            this::answerPosition
+        );
+        bridge.getWebView().setWebChromeClient(
+            new BridgeWebChromeClient(bridge) {
+                @Override
+                public void onGeolocationPermissionsShowPrompt(String origin, GeolocationPermissions.Callback callback) {
+                    positionOrigin = origin;
+                    positionCallback = callback;
+                    if (checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
+                        answerPosition(true);
+                    } else {
+                        positionQuestion.launch(Manifest.permission.ACCESS_COARSE_LOCATION);
+                    }
+                }
+            }
+        );
+    }
+
+    private void answerPosition(boolean allowed) {
+        if (positionCallback == null) return;
+        // The last "false": the WebView does not remember the answer.
+        // Android does, and the person can change it in the phone's settings.
+        positionCallback.invoke(positionOrigin, allowed, false);
+        positionCallback = null;
     }
 
     @Override

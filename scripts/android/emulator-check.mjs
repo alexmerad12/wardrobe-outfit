@@ -2,15 +2,21 @@
 // Android system can show: that it installs and starts, loads the site,
 // carries the app's user agent and the native bridge, lays the page out
 // clear of the system bars, handles Back, keeps cookies across a restart,
-// opens Android's share sheet, follows dark mode and shows the offline
-// page. Used by .github/workflows/android.yml (this PC has no Android
-// SDK). No account and no secret: everything happens signed out.
+// gives the page the approximate position, opens Android's share sheet and
+// a Chrome tab, starts the purchases library, follows dark mode and shows
+// the offline page. Used by .github/workflows/android.yml (this PC has no
+// Android SDK). No account and no secret: everything happens signed out.
 //
-//   node scripts/android/emulator-check.mjs <app-debug.apk> [output folder]
+//   node scripts/android/emulator-check.mjs <app.apk> [output folder] [position]
 //
-// It talks to the app two ways: adb (install, keys, screenshots) and the
-// WebView's debugging socket, which a debug build opens (Chrome DevTools
-// protocol over Node's own WebSocket, no dependency).
+// The app it runs is the release app, shrunk by R8 the way Google Play
+// gets it (build type "emulatorCheck", android/app/build.gradle): what R8
+// removed by mistake shows here first. It talks to the app two ways: adb
+// (install, keys, screenshots) and the WebView's debugging socket, which
+// that build opens (open-check-build.mjs; Chrome DevTools protocol over
+// Node's own WebSocket, no dependency). With "position" as the last word
+// only the position is checked, for an Android whose WebView is too old
+// for the site.
 // Output folder: screenshots, report.txt, annotations.txt (GitHub
 // workflow commands the workflow prints on the run page), logcat.txt.
 import { execFileSync } from "node:child_process";
@@ -20,8 +26,9 @@ import zlib from "node:zlib";
 
 const apk = process.argv[2];
 const outDir = path.resolve(process.argv[3] ?? "android-check");
-if (!apk || !fs.existsSync(apk)) {
-  console.error("usage: node scripts/android/emulator-check.mjs <app-debug.apk> [output folder]");
+const only = process.argv[4] ?? "";
+if (!apk || !fs.existsSync(apk) || !["", "position"].includes(only)) {
+  console.error("usage: node scripts/android/emulator-check.mjs <app.apk> [output folder] [position]");
   process.exit(2);
 }
 fs.mkdirSync(outDir, { recursive: true });
@@ -309,6 +316,85 @@ function packageState() {
   return `in front: user ${foregroundUser}; ${users || "no user list"}; ${state || `Android does not know ${PKG}`}; path: ${sh(`pm path ${PKG}`).trim() || "none"}`.slice(0, 900);
 }
 
+// ---------- the position for the weather ----------
+/** "Use my location": the app may only ask for the approximate position
+ *  (Google Play's rule, and all the site uses), and the page must get it
+ *  once the person agrees. MainActivity asks the question. Capacitor's own
+ *  code would refuse the page before Android 12, for want of the precise
+ *  permission. */
+async function checkPosition(page, sdk) {
+  // What the installed app declares, every library's manifest merged in.
+  const declared = [...new Set([...sh(`dumpsys package ${PKG}`).matchAll(/ACCESS_\w*LOCATION/g)].map((match) => match[0]))];
+  check("the app declares the approximate position only", declared.join() === "ACCESS_COARSE_LOCATION", declared.join(", ") || "none declared");
+  sh("cmd location set-location-enabled true; settings put secure location_mode 3");
+
+  const ask = () =>
+    page.run(`window.__ciPosition = "waiting"; navigator.geolocation.getCurrentPosition(
+      (p) => { window.__ciPosition = { latitude: p.coords.latitude, longitude: p.coords.longitude, accuracy: p.coords.accuracy }; },
+      (e) => { window.__ciPosition = { code: e.code, message: e.message }; },
+      { timeout: 40000, maximumAge: 60000 }); true`);
+  const answer = (timeoutMs) => waitFor(page, "window.__ciPosition !== 'waiting' && window.__ciPosition", timeoutMs);
+  const questionUp = () => /mCurrentFocus=Window\{[^}]*(permissioncontroller|packageinstaller)/i.test(focusedWindow());
+  /** Waits for Android's question, taps the button with that id (the texts
+   *  change between versions) and returns what the question said. */
+  const reply = async (id, screenshot) => {
+    if (!(await waitUntil(questionUp, 15_000))) return null;
+    let tree = "";
+    let button = null;
+    for (let i = 0; i < 6 && !button; i++) {
+      // (The tool refuses while something on the screen still moves.)
+      await sleep(1000);
+      tree = sh("rm -f /sdcard/ci-ui.xml; uiautomator dump /sdcard/ci-ui.xml >/dev/null 2>&1; cat /sdcard/ci-ui.xml");
+      button = new RegExp(`resource-id="[^"]*:id/${id}"[^>]*?bounds="\\[(\\d+),(\\d+)\\]\\[(\\d+),(\\d+)\\]"`).exec(tree);
+    }
+    if (screenshot) capture(screenshot);
+    if (button) sh(`input tap ${(Number(button[1]) + Number(button[3])) >> 1} ${(Number(button[2]) + Number(button[4])) >> 1}`);
+    const said = [...tree.matchAll(/ text="([^"]+)"/g)].map((match) => match[1].replace(/&apos;|&#39;/g, "'")).join(" | ");
+    return button ? said : `(no ${id}) ${said}`;
+  };
+
+  // 1. The person says no: the page hears "denied" (code 1).
+  await dismissSystemDialogs();
+  await ask();
+  const question = await reply("permission_deny_button", "04b-position-question");
+  // From Android 12 on the question says which position is meant, and
+  // offers a choice when the app asked for the precise one as well.
+  check(
+    "Android asks about the approximate position, not the precise one",
+    question && !question.startsWith("(no ") && (sdk >= 31 ? /approximate/i.test(question) && !/precise/i.test(question) : /location/i.test(question)),
+    question ?? "no question came up",
+  );
+  const refused = await answer(20_000);
+  check("a no reaches the page", refused?.code === 1, JSON.stringify(refused));
+
+  // 2. Asked again, the person says yes. The place is made up (Montreal).
+  await waitUntil(() => !questionUp(), 8000);
+  await ask();
+  const again = await reply("permission_allow_foreground_only_button");
+  let position = null;
+  for (let i = 0; i < 16 && !position; i++) {
+    try {
+      adb(["emu", "geo", "fix", "-73.5673", "45.5017"]);
+    } catch {
+      // The emulator's console is not there: the page then gets no position.
+    }
+    position = await answer(3000);
+  }
+  // Android 11's emulator has no source for an approximate position (its
+  // GPS counts as precise): there, "allowed but not found" is the proof
+  // that the app let the page through. Refused would be code 1.
+  const found = typeof position?.latitude === "number";
+  check("a yes gives the page a position", again && (found || (sdk < 31 && [2, 3].includes(position?.code))), JSON.stringify(position ?? "no answer"));
+
+  // 3. The answer is remembered by Android: no second question.
+  await waitUntil(() => !questionUp(), 8000);
+  await ask();
+  await sleep(2500);
+  const askedAgain = questionUp();
+  const next = await answer(45_000);
+  check("the next time Android does not ask again", !askedAgain && next && next.code !== 1, JSON.stringify(next));
+}
+
 // ---------- the run ----------
 let page = null;
 try {
@@ -335,9 +421,11 @@ try {
     120_000,
     2000,
   );
+  // (Without "-g", which would hand the app every permission: the position
+  // has to be asked for, as on a person's phone.)
   const firstInstall = (() => {
     try {
-      return adb(["install", "-r", "-g", apk]);
+      return adb(["install", "-r", apk]);
     } catch (error) {
       return `${error.stdout ?? ""}${error.stderr ?? ""}`;
     }
@@ -347,7 +435,7 @@ try {
     console.log(`install, try ${attempt - 1}: ${installed.trim().split("\n")[0]}`);
     await sleep(10_000);
     try {
-      installed = adb(["install", "-r", "-g", apk]);
+      installed = adb(["install", "-r", apk]);
     } catch (error) {
       installed = `${error.stdout ?? ""}${error.stderr ?? ""}` || String(error.message);
     }
@@ -421,6 +509,19 @@ try {
   const early = frames.filter((f) => f.app && f.light >= 0).slice(0, 3);
   if (early.length === 0) note("launch flash", "not checked: no screenshot of the app's first seconds on this emulator");
   else check("no white flash in the first frames of a launch", early.every((f) => f.light < 90), early.map((f) => `${f.at}s:${f.light}`).join(" "));
+
+  if (only === "position") {
+    page = await connect();
+    // Any page of the site will do. The offline page (no network yet) has a
+    // link back to it.
+    const onSite = `location.origin === ${JSON.stringify(SITE)} && document.readyState === "complete"`;
+    for (let attempt = 0; attempt < 6 && !(await waitFor(page, onSite, attempt ? 15_000 : 60_000)); attempt++) {
+      await page.run("(document.querySelector('a[lang=en]') || document.querySelector('a')).click()").catch(() => {});
+    }
+    note("page and its browser", `${await page.run("location.href").catch((e) => e.message)} ${await page.run("navigator.userAgent").catch(() => "")}`);
+    await checkPosition(page, Number(sdk));
+    finish();
+  }
 
   // --- 2. The site inside the app ---
   page = await connect();
@@ -623,6 +724,9 @@ try {
   await page.run('document.cookie = "ci_probe=; path=/; max-age=0; secure; samesite=lax"');
   await waitFor(page, splashGone, 30_000);
 
+  // --- 6b. "Use my location" for the weather ---
+  await checkPosition(page, Number(sdk));
+
   await dismissSystemDialogs();
 
   // --- 7. Sharing a file: the app's cache folder to Android's share sheet ---
@@ -676,6 +780,51 @@ try {
       await waitUntil(() => !leftApp(), 8000);
     }
   }
+
+  // --- 7c. Purchases: RevenueCat's code after R8 ---
+  // The paywall is behind the sign-in, and a purchase needs Google Play. What
+  // can be seen here is that the library starts, talks to its server and
+  // reads the answer: with a made-up key the server refuses, and the plugin
+  // must say so in its own terms (error 11, invalid credentials). No
+  // project of ours is touched.
+  await dismissSystemDialogs();
+  await page.run(`window.__ciPurchases = null; (async () => {
+    const { Purchases } = Capacitor.Plugins;
+    const say = (e) => "error " + (e && e.code) + ": " + (e && e.message);
+    const out = {};
+    try {
+      await Purchases.configure({ apiKey: "goog_madeUpKeyForTheEmulatorCheck", appUserID: "emulator-check" });
+      out.started = (await Purchases.isConfigured()).isConfigured;
+    } catch (e) { out.started = say(e); }
+    out.customer = await Purchases.getCustomerInfo().then(() => "answered", say);
+    out.prices = await Purchases.getOfferings().then(() => "answered", say);
+    window.__ciPurchases = out;
+  })(); true`);
+  const purchases = await waitFor(page, "window.__ciPurchases", 60_000);
+  check(
+    "the purchases library starts, reaches its server and reads the refusal",
+    purchases?.started === true && /^error 11:/.test(purchases.customer) && /^error 11:/.test(purchases.prices),
+    JSON.stringify(purchases ?? "no answer"),
+  );
+
+  // --- 7d. The Chrome tab Google's sign-in opens in ---
+  if (/^package:/m.test(sh("pm path com.android.chrome"))) {
+    const inChrome = () => /mCurrentFocus=Window\{[^}]*com\.android\.chrome/.test(focusedWindow());
+    await page.run(
+      `window.__ciTab = "asked"; Capacitor.Plugins.Browser.addListener("browserFinished", () => { window.__ciTab = "closed"; }); Capacitor.Plugins.Browser.open({ url: ${JSON.stringify(`${SITE}/privacy`)} }).catch((e) => { window.__ciTab = "error: " + (e && e.message); }); true`,
+    );
+    const tab = await waitUntil(inChrome, 25_000);
+    check("the tab for Google's sign-in opens over the app", tab, focusedWindow());
+    // (A Chrome that never ran shows its welcome screens first: Back leaves
+    // them, and the tab with them.)
+    for (let i = 0; i < 4 && !focusedWindow().includes(`${PKG}/`); i++) {
+      sh("input keyevent KEYCODE_BACK");
+      await sleep(1500);
+    }
+    if (!focusedWindow().includes(`${PKG}/`)) launch();
+    await waitUntil(() => focusedWindow().includes(`${PKG}/`), 8000);
+    note("what the page heard about the tab", (await waitFor(page, "window.__ciTab !== 'asked' && window.__ciTab", 6000)) ?? "nothing");
+  } else note("the tab for Google's sign-in", "not checked: this Android has no Chrome");
 
   // --- 8. Dark mode follows the phone while the app is open ---
   sh("cmd uimode night yes");
@@ -762,33 +911,36 @@ try {
   try {
     capture("99-where-it-stopped");
   } catch {}
-} finally {
+}
+finish();
+
+// ---------- report ----------
+/** Writes the report and ends the run. */
+function finish() {
   page?.close();
   try {
     fs.writeFileSync(path.join(outDir, "logcat.txt"), adb(["logcat", "-d", "-t", "3000"]));
   } catch {}
+  if (closedDialogs.length) note("system dialogs closed during the run (\"isn't responding\")", closedDialogs.join(", "));
+  const failed = results.filter((r) => r.ok === false);
+  const crash = failed.length ? sh("logcat -d -b crash -t 40").trim() : "";
+  const lines = results.map((r) => `${r.ok === null ? "note" : r.ok ? "ok  " : "FAIL"}  ${r.name}${r.detail ? `: ${r.detail}` : ""}`);
+  fs.writeFileSync(path.join(outDir, "report.txt"), `${lines.join("\n")}\n${crash ? `\n--- crash log ---\n${crash}\n` : ""}`);
+  const escape = (text) => text.replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
+  const passed = results.filter((r) => r.ok === true).length;
+  const annotations = [
+    `::notice title=Android emulator: ${passed} checks passed, ${failed.length} failed::${escape(lines.join("\n").slice(0, 14000))}`,
+  ];
+  if (failed.length) {
+    annotations.push(
+      `::error title=Android emulator: ${failed.length} check(s) failed::${escape(
+        // The tail of the crash log only when it is about the app: on one
+        // image it was nothing but the screenshot tool crashing.
+        `${failed.map((r) => `${r.name}${r.detail ? `: ${r.detail}` : ""}`).join("\n")}${crash.includes(PKG) ? `\n${crash.slice(-1500)}` : ""}`.slice(0, 6000),
+      )}`,
+    );
+  }
+  fs.writeFileSync(path.join(outDir, "annotations.txt"), `${annotations.join("\n")}\n`);
+  console.log(`\n${passed} passed, ${failed.length} failed. Report and screenshots: ${outDir}`);
+  process.exit(failed.length ? 1 : 0);
 }
-
-// ---------- report ----------
-if (closedDialogs.length) note("system dialogs closed during the run (\"isn't responding\")", closedDialogs.join(", "));
-const failed = results.filter((r) => r.ok === false);
-const crash = failed.length ? sh("logcat -d -b crash -t 40").trim() : "";
-const lines = results.map((r) => `${r.ok === null ? "note" : r.ok ? "ok  " : "FAIL"}  ${r.name}${r.detail ? `: ${r.detail}` : ""}`);
-fs.writeFileSync(path.join(outDir, "report.txt"), `${lines.join("\n")}\n${crash ? `\n--- crash log ---\n${crash}\n` : ""}`);
-const escape = (text) => text.replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
-const passed = results.filter((r) => r.ok === true).length;
-const annotations = [
-  `::notice title=Android emulator: ${passed} checks passed, ${failed.length} failed::${escape(lines.join("\n").slice(0, 6000))}`,
-];
-if (failed.length) {
-  annotations.push(
-    `::error title=Android emulator: ${failed.length} check(s) failed::${escape(
-      // The tail of the crash log only when it is about the app: on one
-      // image it was nothing but the screenshot tool crashing.
-      `${failed.map((r) => `${r.name}${r.detail ? `: ${r.detail}` : ""}`).join("\n")}${crash.includes(PKG) ? `\n${crash.slice(-1500)}` : ""}`.slice(0, 6000),
-    )}`,
-  );
-}
-fs.writeFileSync(path.join(outDir, "annotations.txt"), `${annotations.join("\n")}\n`);
-console.log(`\n${passed} passed, ${failed.length} failed. Report and screenshots: ${outDir}`);
-process.exit(failed.length ? 1 : 0);

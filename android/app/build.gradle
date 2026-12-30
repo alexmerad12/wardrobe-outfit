@@ -33,11 +33,28 @@ android {
     }
     buildTypes {
         release {
-            minifyEnabled false
-            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+            // R8 takes out the code the app never reaches and shortens the
+            // names in the rest. Google Play requires it from 2027-02-15 of
+            // every app with more than 10 MB of code: version 18, built
+            // without it, had 16.6 MB. Capacitor (8.5.4 and later) and
+            // RevenueCat bring the rules that protect what they look up by
+            // name. The "-optimize" file matters: the plain one switches
+            // R8's optimizations off (Capacitor's guide, "Using R8").
+            minifyEnabled true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
             if (System.getenv("ANDROID_KEYSTORE_FILE")) {
                 signingConfig signingConfigs.release
             }
+        }
+        // The release app, shrunk the same way, for the emulator check: R8
+        // can break code that a debug build runs fine. It differs in two
+        // things only: the debug key signs it, and its page answers the
+        // WebView's debugging socket the check talks through
+        // (scripts/android/open-check-build.mjs).
+        emulatorCheck {
+            initWith release
+            signingConfig signingConfigs.debug
+            matchingFallbacks = ['release']
         }
     }
 }

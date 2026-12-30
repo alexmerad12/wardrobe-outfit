@@ -75,16 +75,17 @@
     <!-- Permissions -->
 
     <uses-permission android:name="android.permission.INTERNET" />
-    <!-- "Use my location" for the weather. The WebView asks for both (coarse
-         alone fails before Android 12); the person can still choose
-         "approximate", and the site rounds every position to about 11 km
-         before using it (src/lib/coarse-location.ts). The two
-         permissions would make Google Play hide the app from devices
-         without location hardware: the three lines after them say it is
-         not required (the weather also takes a city typed by hand). -->
+    <!-- "Use my location" for the weather. The approximate position is all
+         the site uses (it rounds every one to about 11 km,
+         src/lib/coarse-location.ts), so the app never asks for the precise
+         one: from 2027-01-27 Google Play refuses it to an app the
+         approximate one is enough for. MainActivity asks the person,
+         because Capacitor's own code gives up before Android 12 when the
+         precise one is missing. The permission would make Google Play hide
+         the app from devices without location hardware: the two lines after
+         it say it is not required (the weather also takes a city typed by
+         hand). -->
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
-    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-feature android:name="android.hardware.location" android:required="false" />
-    <uses-feature android:name="android.hardware.location.gps" android:required="false" />
     <uses-feature android:name="android.hardware.location.network" android:required="false" />
 </manifest>

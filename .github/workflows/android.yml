@@ -4,8 +4,10 @@
 # Android SDK, so this workflow is where the app gets built.
 #
 # It runs when the app's own files change, never on an ordinary web push.
-# No secret is needed: the build is a debug build, and the emulator check
-# stays signed out (scripts/android/emulator-check.mjs).
+# The emulators run the release app itself, shrunk the way Google Play
+# gets it, signed with the debug key and with its page open to the check
+# (build type "emulatorCheck" in android/app/build.gradle). The check needs
+# no secret and stays signed out (scripts/android/emulator-check.mjs).
 #
 # The results are written as annotations on the run (a notice with every
 # check, an error with the reason of a failure), so they can be read from
@@ -58,7 +60,9 @@ jobs:
       # Writes what android/.gitignore leaves out: the shell's two pages
       # and the config and plugin lists read by the app at start.
       - name: Copy the shell's files into the Android project
-        run: npx cap sync android
+        run: |
+          npx cap sync android
+          node scripts/android/open-check-build.mjs
       # The upload key, from the repository secrets (set once from the
       # owner's PC: the keystore and its password live outside the repo,
       # docs/play-billing.md). Without them the release bundle is built
@@ -78,10 +82,11 @@ jobs:
           printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/upload.p12"
           echo "ANDROID_KEYSTORE_FILE=$RUNNER_TEMP/upload.p12" >> "$GITHUB_ENV"
           echo "signed=true" >> "$GITHUB_OUTPUT"
-      # The debug app is what the emulators run. The release bundle is the
-      # format Google Play takes, signed with the upload key when the
-      # repository has it (app/build.gradle reads the four values below).
-      - name: Build the debug app and the release bundle
+      # Two builds of the same shrunk code: the app the emulators run, and
+      # the release bundle, the format Google Play takes, signed with the
+      # upload key when the repository has it (app/build.gradle reads the
+      # four values below).
+      - name: Build the emulators' app and the release bundle
         shell: bash
         working-directory: android
         env:
@@ -90,26 +95,21 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           chmod +x gradlew
-          ./gradlew :app:assembleDebug :app:bundleRelease --stacktrace 2>&1 | tee "$RUNNER_TEMP/gradle.log"
+          ./gradlew :app:assembleEmulatorCheck :app:bundleRelease --stacktrace 2>&1 | tee "$RUNNER_TEMP/gradle.log"
       - name: Say why the build failed
         if: failure()
         run: node scripts/android/annotate-failure.mjs "$RUNNER_TEMP/gradle.log"
-      - name: Say what was built
+      # What Google Play's forms ask about, read from the built app itself.
+      # Fails when Google would object: code not shrunk, or the precise
+      # position asked for (the rules and their dates are in the script).
+      - name: Say what was built and check it against Google Play's rules
         shell: bash
         run: |
-          apk=android/app/build/outputs/apk/debug/app-debug.apk
-          bundle=android/app/build/outputs/bundle/release/app-release.aab
-          # What Google Play's forms ask about, read from the built app
-          # itself: the permissions after every library's manifest is
-          # merged in, and whether it carries native code (which would
-          # have to support 16 KB memory pages).
-          # (Every lookup ends in "|| true": a report must never fail a
-          # build that succeeded.)
           manifest=$(find android/app/build/intermediates -path '*merged_manifest*' -name AndroidManifest.xml 2>/dev/null | grep -i release | head -1 || true)
-          permissions=$([ -n "$manifest" ] && grep -o 'uses-permission[^>]*android:name="[^"]*"' "$manifest" | sed 's/.*android:name="//; s/"$//; s/android.permission.//' | sort -u | tr '\n' ' ' || true)
-          libraries=$(unzip -l "$apk" | grep -c '\.so$' || true)
-          kb() { (du -k "$1" 2>/dev/null || echo "?") | cut -f1; }
-          echo "::notice title=Android build::app-debug.apk $(kb "$apk") KB, release bundle $(kb "$bundle") KB, version code $VERSION_CODE, commit ${GITHUB_SHA::7}. Permissions in the release app: ${permissions:-not read}. Native libraries: ${libraries:-?}"
+          node scripts/android/bundle-check.mjs \
+            android/app/build/outputs/bundle/release/app-release.aab \
+            "$manifest" \
+            android/app/build/outputs/apk/emulatorCheck/app-emulatorCheck.apk
       # A signed bundle must carry the upload key's certificate and verify.
       # Its fingerprints are public (Google Cloud's Android sign-in client
       # takes the SHA-1, App Links the SHA-256).
@@ -141,9 +141,17 @@ jobs:
           retention-days: 30
       - uses: actions/upload-artifact@v7
         with:
-          name: linette-debug-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          name: linette-check-apk
+          path: android/app/build/outputs/apk/emulatorCheck/app-emulatorCheck.apk
           if-no-files-found: error
+          retention-days: 14
+      # The full names behind the shortened ones, to read a crash of the
+      # emulators' app (Google Play has its own copy, inside the bundle).
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linette-check-names
+          path: android/app/build/outputs/mapping/emulatorCheck/mapping.txt
+          if-no-files-found: warn
           retention-days: 14
 
   emulator:
@@ -151,18 +159,31 @@ jobs:
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 40
-    # The Android 15 emulator is the reference: it must pass. The Android 17
-    # one is reported but does not fail the run (see its comment).
+    # The Android 15 emulator is the reference: it must pass, and so must the
+    # short check on Android 11. The Android 17 one is reported but does not
+    # fail the run (see its comment).
     continue-on-error: ${{ matrix.experimental }}
     strategy:
       fail-fast: false
       matrix:
         include:
           # An older system WebView (124): Capacitor pads the page away from
-          # the system bars. All 27 checks pass here.
+          # the system bars. Every check must pass here.
           - android: "15"
             api-level: "35"
             disk: ""
+            only: ""
+            experimental: false
+          # Before Android 12 a person can't answer "approximate only", and
+          # Capacitor's own code refused the page's position without the
+          # precise permission, which the app no longer asks for
+          # (MainActivity). Only that is checked here: this image's WebView
+          # (83) is too old for the site, while a real phone's is updated
+          # through Google Play.
+          - android: "11"
+            api-level: "30"
+            disk: ""
+            only: position
             experimental: false
           # The only image with a current WebView (145), which draws the
           # page under the bars: the layout almost every phone gets. It
@@ -179,6 +200,7 @@ jobs:
           # pass: known-root-causes.md has the nine runs.
           - android: "17"
             api-level: "37.0"
+            only: ""
             experimental: true
             # This image leaves no room on the default data partition:
             # "adb install" answered "not enough space".
@@ -190,7 +212,7 @@ jobs:
           node-version: 24
       - uses: actions/download-artifact@v8
         with:
-          name: linette-debug-apk
+          name: linette-check-apk
           path: ${{ runner.temp }}/apk
       - name: Let the emulator use hardware acceleration
         run: |
@@ -209,7 +231,7 @@ jobs:
           # disk the Android 15 emulator raised "isn't responding" dialogs
           # over the app.
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back emulated
-          script: node scripts/android/emulator-check.mjs "${{ runner.temp }}/apk/app-debug.apk" "${{ runner.temp }}/android-check"
+          script: node scripts/android/emulator-check.mjs "${{ runner.temp }}/apk/app-emulatorCheck.apk" "${{ runner.temp }}/android-check" ${{ matrix.only }}
       - name: Show the result on the run page
         if: always()
         shell: bash
