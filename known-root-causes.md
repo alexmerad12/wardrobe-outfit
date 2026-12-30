@@ -6,6 +6,13 @@ Public repo: technical facts only, no keys, accounts or client details.
 
 ## Confirmed
 
+### Anyone could list every photo file, then open it, with the site's public key (until 2026-12-30)
+- **Symptom:** none on screen. Found on 2026-12-22 while preparing the Android release: asked with the public key every browser gets from linette.app and no account, Supabase's storage API listed all 6 folders and 331 files of `clothing-images`, and a public bucket opens any file whose address is known.
+- **Cause:** the storage policy "public read images" allowed SELECT on every row of the bucket. The app never needed it: a public bucket serves its files without asking the policies, so all the policy added was the right to LIST. The launch checklist called the risk low because the addresses are unguessable; nobody had to guess them.
+- **Fix:** `supabase-migration-photo-listing.sql`, applied to production on 2026-12-30: SELECT only in the caller's own folder, like the three other policies. A visitor's list went from 6 folders to 0, a signed-in account sees its own folder only, and photos still show in the app. `tests/e2e/photo-privacy.spec.ts` guards it.
+- **Was it used?** Unknown: Supabase's free plan keeps one day of logs. In the day before 2026-12-22 the only such requests were our own checks.
+- **Not closed by this:** whoever has a photo's exact address can still open it, signed in or not. Supabase skips the policies for a public bucket ("Public buckets do not need an RLS check", its `getObject` route), so the first version of the test, which expected a refusal there, was wrong. The private bucket with signed addresses closes it (`PRE-LAUNCH.md`, A7).
+
 ### Supabase warned it would pause the project although the keep-alive ran every day (2026-12-07)
 - **Symptom:** Supabase's email of 2026-12-07 06:42 UTC: the project "has not seen sufficient activity for more than 7 days" and "is scheduled to be paused in the near future". The project itself was still `ACTIVE_HEALTHY` (Management API).
 - **Cause:** the keep-alive made ONE read a day, and nobody used the app from Dec 1 to Dec 7 (0 sign-ins, 0 AI calls, 0 new pieces in the database). Supabase's own counts (`usage.api-counts`, Management API) show it: Dec 1 rest 25, auth 32, storage 36 (real use), then Dec 2 to Dec 7 rest 1, auth 0, storage 0 each day. Its pausing page asks for "a few user requests to the database each day" and names no number. Dec 1's 93 requests fell within the 7 days before the email and it still came: one busy day did not make up for six days of a single request.

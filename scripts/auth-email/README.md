@@ -23,4 +23,8 @@ Resend, whose free plan stops at 100 a day and 3,000 a month (resend.com/pricing
 limit is refused, not queued, and no account is made: the person reads "Too many attempts" (Supabase's limit) or
 "Something went wrong" (Resend's) and can try again later. A busy launch day needs both raised.
 
-After any change to the email, sign up once with a real address and read it: Supabase does not check a template.
+After any change to the email, have a real one sent and read it: Supabase does not check a template. No password is
+needed for that: make an unconfirmed account on an address of your own with the admin API (`createUser`,
+`email_confirm: false`), then call the public `auth.resend({ type: "signup", email })`, the page's own "send a new
+code". Delete the account after. Last done 2026-12-30, the day confirmation was turned on: in the inbox within 2
+seconds, with the code Supabase expects.

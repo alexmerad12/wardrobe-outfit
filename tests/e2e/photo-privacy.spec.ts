@@ -10,6 +10,12 @@ import { signedInClient } from "./harness-session";
 // tests ask Supabase itself, the way an outsider would: the app's own pages
 // never showed the hole.
 //
+// Not asked here: opening somebody else's photo by its exact address. That
+// still works for anyone, signed in or not, because the bucket is public and
+// Supabase then skips the policies ("Public buckets do not need an RLS
+// check", its getObject route, read 2026-12-30). What is closed is finding
+// the addresses. The private bucket closes the rest (PRE-LAUNCH.md, A7).
+//
 // Read-only. The other person's folder is a random real one, and only how
 // many entries came back is ever compared or printed.
 
@@ -23,7 +29,6 @@ const admin = createClient(url, process.env.SUPABASE_SECRET_KEY!, options);
 
 let ownFolder = "";
 let otherFolder = "";
-let otherFile = "";
 
 /** How many entries this client is shown. A refusal counts as none. */
 async function listed(client: SupabaseClient, folder: string): Promise<number> {
@@ -45,7 +50,6 @@ test.beforeAll(async () => {
     const { data: files } = await admin.storage.from(BUCKET).list(folder.name, { limit: 1 });
     if (files?.length) {
       otherFolder = folder.name;
-      otherFile = `${folder.name}/${files[0].name}`;
       break;
     }
   }
@@ -67,16 +71,10 @@ test("a signed-in person sees their own files and nobody else's", async () => {
   const { data: rootEntries } = await person.storage.from(BUCKET).list("", { limit: 100 });
   expect((rootEntries ?? []).filter((e) => e.name !== ownFolder).length, "other people's folders").toBe(0);
 
-  // Reading through the signed-in address: what /api/items/analyze and
+  // Downloading as the signed-in person: what /api/items/analyze and
   // /api/items/normalize do with the caller's own photo.
   const { data: ownFiles } = await person.storage.from(BUCKET).list(ownFolder, { limit: 1 });
-  const read = async (path: string) => {
-    const { data: session } = await person.auth.getSession();
-    const res = await fetch(`${url}/storage/v1/object/authenticated/${BUCKET}/${path}`, {
-      headers: { apikey: publicKey, Authorization: `Bearer ${session.session?.access_token}` },
-    });
-    return res.ok;
-  };
-  expect(await read(`${ownFolder}/${ownFiles![0].name}`), "own photo opens").toBe(true);
-  expect(await read(otherFile), "someone else's photo opens").toBe(false);
+  const { data: photo, error } = await person.storage.from(BUCKET).download(`${ownFolder}/${ownFiles![0].name}`);
+  expect(error, "own photo opens").toBeNull();
+  expect(photo?.size, "own photo has something in it").toBeGreaterThan(0);
 });

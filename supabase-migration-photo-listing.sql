@@ -1,4 +1,5 @@
--- clothing-images: nobody can list or read other people's photo files.
+-- clothing-images: nobody can list other people's photo files.
+-- Applied to production 2026-12-30 (a visitor's listing: 6 folders before, 0 after).
 --
 -- "public read images" let anyone SELECT every row of the bucket. The app
 -- shows photos by their public address, which a public bucket serves

@@ -232,11 +232,16 @@ None of it is processed "ephemerally" in Google's sense except the position sent
    order: the purchase test of `docs/play-billing.md` (section 5) passes, the phone of step 5 below is replaced, then
    the countries of section 3, the release and Google's review. Managed publishing is off: what Google approves is
    public at once.
+   PREPARED 2026-12-30, nothing sent: the four countries are saved on the production track (pending changes), and a
+   production release is saved as a draft with version 18 and the notes of step 4 in the three listing languages.
+   Sending them for review waits for the purchase test, the phone and the owner's OK.
 4. Release notes, first version. English: "First version of Linette for Android." French: "Première version de
    Linette pour Android."
 5. Before the production release (the owner's ask, 2026-11-16): the developer account's public phone, set at signup,
-   is temporary. Replace it with a business line in the Console (Settings, Developer account) and verify it: it
-   shows on the store page once the app is published. The rest of the account as created that day: organization
+   is temporary. Replace it with a business line in the Console (Manage account, Account details, Contact details,
+   "Numéro de téléphone du développeur") and verify it with the code Google calls or texts: it shows on the store
+   page once the app is published. The change is kept only after "Enregistrer les modifications". Which number: decided
+   2026-12-30 (`HANDOFF.md`, Open issues). The rest of the account as created that day: organization
    account, developer name "Linette App" ("Linette" was already taken by another account, the name can be changed
    later), payments profile 9537-1076 Québec Inc (D-U-N-S 243370174), contact email hello@linette.app.
 
