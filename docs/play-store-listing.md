@@ -178,7 +178,8 @@ lazy photos load.
 | Target audience | 18 and over only. Not designed for children | terms and sign-up line (18+), consent screen |
 | News app | No | |
 | Data safety | section 5 | |
-| Advertising ID | Not used | the build's own report lists the permissions of the release app after every library is merged in: `INTERNET`, `ACCESS_COARSE_LOCATION`, `ACCESS_FINE_LOCATION` and nothing else a person would see (run of 2026-11-13). No `AD_ID`. Read the "Android build" notice of the latest run again before answering |
+| Advertising ID | Not used | the build's own report lists the permissions of the release app after every library is merged in: `INTERNET`, `ACCESS_COARSE_LOCATION` and nothing else a person would see. No `AD_ID`. Read the "Android build" notice of the latest run again before answering |
+| Location permissions | Nothing to declare | from 2027-01-27 an app that asks for the PRECISE position has to justify it in the Console ([Google's rule](https://support.google.com/googleplay/android-developer/answer/16909972)). Version 18 asked for it, for no use of ours; the next version asks for the approximate one only, and `scripts/android/bundle-check.mjs` stops a build that asks for more |
 | 16 KB memory pages | Nothing to do | the same report counts 0 native libraries in the app |
 | Government app, financial features, health | No, none, none | |
 | Generative AI | AI output can be reported in the app without leaving it | `ReportAiButton` under the outfit, the try-on and the packing results |
@@ -205,7 +206,7 @@ form does not count as sharing.
 | Data type (Google's name) | Collected | Shared | Required | Purpose | What it is here |
 |---|---|---|---|---|---|
 | Approximate location | Yes | No | Optional | App functionality | Weather for outfits. Rounded to about 11 km on the phone before it is sent (`coarseCoords`); the city and that rounded point are saved on the profile. A city can be typed instead |
-| Precise location | No | | | | The exact position never leaves the phone |
+| Precise location | No | | | | The app doesn't ask Android for it (version 18 and older did, and it never left the phone) |
 | Email address | Yes | No | Required | App functionality, Account management | The account |
 | User IDs | Yes | No | Required | App functionality, Account management | The account's internal id |
 | Other personal info | Yes | No | Optional | App functionality, Personalization | Gender, if the person gives it (default "not specified"): it picks the French wording and the styling track |
@@ -227,14 +228,17 @@ None of it is processed "ephemerally" in Google's sense except the position sent
    environment (`android/app/build.gradle`: `ANDROID_KEYSTORE_FILE`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`,
    `ANDROID_KEY_PASSWORD`). Until it exists the workflow builds the release bundle unsigned.
 3. Upload the bundle to internal testing first (the owner's own phone), then production. An organization account is
-   not subject to the 12-testers-for-14-days rule that applies to new personal accounts. Version 18 (1.0.0), on
-   internal testing since 2026-11-19, can be promoted to production as it is: nothing native changed since. The
-   order: the purchase test of `docs/play-billing.md` (section 5) passes, the phone of step 5 below is replaced, then
-   the countries of section 3, the release and Google's review. Managed publishing is off: what Google approves is
-   public at once.
+   not subject to the 12-testers-for-14-days rule that applies to new personal accounts. **Don't publish version 18**
+   (1.0.0, on internal testing since 2026-11-19): it misses two of Google's 2027 rules
+   (`docs/android-shell-plan.md`, "Google Play's 2027 rules"). The version to publish is the first one built from main
+   after them (the signed bundle is the artifact `linette-release-aab-<run>` of the Android workflow, kept 30 days).
+   The order: that version on internal testing, the purchase test of `docs/play-billing.md` (section 5) passes on it,
+   the phone of step 5 below is replaced, then the countries of section 3, the release and Google's review. Managed
+   publishing is off: what Google approves is public at once.
    PREPARED 2026-12-30, nothing sent: the four countries are saved on the production track (pending changes), and a
-   production release is saved as a draft with version 18 and the notes of step 4 in the three listing languages.
-   Sending them for review waits for the purchase test, the phone and the owner's OK.
+   production release is saved as a draft with the notes of step 4 in the three listing languages. The draft still
+   holds version 18: swap it for the new one. Sending them for review waits for the purchase test, the phone and the
+   owner's OK.
 4. Release notes, first version. English: "First version of Linette for Android." French: "Première version de
    Linette pour Android."
 5. Before the production release (the owner's ask, 2026-11-16): the developer account's public phone, set at signup,

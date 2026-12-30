@@ -67,14 +67,15 @@ Running list of what's done and what remains before full public launch (vs. frie
 - [ ] Capacitor wrap, iOS (needs a Mac with Xcode).
 - [ ] **Before the Android app can be published: its subscription must work.** Decided 2026-11-13: Google Play billing through RevenueCat. Built and set up; what is missing, and the purchase test that must pass first, are in `docs/play-billing.md`.
 - [x] ~~Upload key and Play App Signing~~: done, version 18 is on internal testing since 2026-11-19 (`HANDOFF.md`).
-- [ ] Bundle ID decided + locked: `app.linette` (proposed).
+- [x] ~~Bundle ID decided + locked~~: `app.linette`, permanent on Google Play since the first upload (2026-11-16). Apple's record takes the same one.
 - [ ] Apple Sign In (required by Apple guideline 4.8 since Google OAuth is offered on iOS).
-- [ ] Native Google Sign-In plugin (`@capgo/capacitor-social-login`) to avoid OAuth-in-WebView issues.
-- [ ] Deep link scheme (e.g. `app.linette://auth/callback`) + Universal Links.
-- [ ] App icons per-platform, splash screens.
+- [x] ~~Google sign-in inside the Android app~~: done without the native plugin, in a Chrome tab (`@capacitor/browser`), and it works on the owner's phone since 2026-11-22 (`HANDOFF.md`). iOS: decide with its own wrap.
+- [x] ~~Deep link for that sign-in, Android~~: `app.linette://auth/callback`, handed only to this app (`docs/android-shell-plan.md`). iOS: Universal Links, with its own wrap.
+- [ ] App icons and splash screens, iOS (Android's are done: `scripts/android-icons.mjs`).
 - [x] ~~Hide the Profile "Install Linette" card inside the store app~~: done 2026-11-13 (`isShellUserAgent` in `install-prompt.tsx`).
 - [x] ~~Dark mode in the store app~~: the shell's theme is a DayNight one, and on the Android 15 emulator a switch of the phone to dark and back reached the open page (2026-11-13). Still worth one look on the Pixel in both modes before the first upload.
-- [ ] Privacy labels / Data Safety form submissions.
+- [x] ~~Google Play's Data safety form~~: sent 2026-11-26 and approved the same day (`docs/play-store-listing.md`, section 5).
+- [ ] Apple's privacy labels (the answers are in the same section).
 - [ ] TestFlight / Play Internal Testing builds to 2–3 friends before public submission.
 - [ ] **Decide the Apple developer name BEFORE creating the first App Store record.** It can read "Linette" only if Linette is a registered trade name of 9537-1076 (Quebec "déclaration de mise à jour courante", free), and it is set once, when the first app record is created, never changed after; otherwise it shows "9537-1076 Québec inc." forever. Seller always shows the legal name. Google Play publicly shows the legal name, address, developer email and phone.
 - [x] Entity decided (2026-10-14): stays 9537-1076 Québec inc. + DUNS 243370174, no restructure. When filling store and SMS forms, copy the legal name and address EXACTLY as Apple's D-U-N-S lookup shows them (accents, unit number): registrations reject spelling mismatches.
@@ -85,7 +86,8 @@ Running list of what's done and what remains before full public launch (vs. frie
 
 ### Subscriptions
 - [x] Web billing LIVE on Stripe (checkout, webhook, billing portal; CLAUDE.md "Billing (Stripe)"): CA$6.99/week, or CA$79.99/year with a 7-day trial on a first subscription (the trial moved from the weekly plan to the yearly one on 2026-11-26; the yearly price was CA$59.99 until 2026-11-13). Accounts created before 2026-06-12 are grandfathered free. No real subscribers yet.
-- [ ] Store apps: RevenueCat (StoreKit / Play Billing), a platform-aware paywall and Restore Purchases (i18n key `paywall.restore` exists).
+- [ ] Android app: the paywall and Restore Purchases are live in the app, and the RevenueCat project exists (2026-12-30). Left: the server's key, Google's service account and the purchase test on a real phone (`docs/play-billing.md`).
+- [ ] iOS app: the same through StoreKit (RevenueCat covers both), with its own wrap.
 - [x] ~~`<SubscriptionGuard>` wrapper~~: done as the middleware page gate (`src/lib/supabase/proxy.ts`), which sends non-subscribers to `/paywall`, plus the API 402 gate (`src/lib/require-subscription.ts`).
 - [x] ~~Pricing / plan selection page~~: `/paywall` (annual pre-selected).
 

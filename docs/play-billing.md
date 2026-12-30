@@ -140,7 +140,9 @@ keeps 15% of subscriptions.
 
 ## 5. The test that must pass before this goes to main
 
-On a real phone, with the internal-testing build installed from Google Play and a license-tester Google account. From
+On a real phone, with the internal-testing build installed from Google Play and a license-tester Google account. The
+build has to be NEWER than version 18: since 2026-12-30 the release app is shrunk by R8, RevenueCat's code included
+(`docs/android-shell-plan.md`, "Google Play's 2027 rules"), and only a purchase proves that nothing needed was cut. From
 RevenueCat's sandbox guide: the phone has a screen lock (a PIN), the tester has opened the internal test's opt-in
 link, and only ONE of the phone's Google accounts is a license tester (several accounts can make a test purchase
 fail: if it does, sign the others out for the test). A test weekly plan renews every 5 minutes and a yearly one every
@@ -186,6 +188,9 @@ Proven (2026-12-22, no RevenueCat account yet):
 - Every API v1 call the server makes is still in RevenueCat's reference. A wrong key answers 401 (code 7225).
 
 Proven (2026-12-30, the real account): `setup.mjs` made the whole project in one run, and `--look` found all of it.
+The same day, in the shrunk release app on the Android 15 emulator (run 52832486025): RevenueCat's library starts with a
+made-up key, and both the customer and the prices come back as "error 11, credentials issue" from its server, so its
+code survives R8 up to there. The billing sheet itself does not open without a Play Store account.
 
 NOT proven, and why:
 - `setup.mjs --server-key` with a real key.

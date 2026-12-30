@@ -1,9 +1,8 @@
 # Android app: what is built, what is planned, and the research behind it
 
 The research is from 2026-11-09 (npm, tagged GitHub source, official docs). The shell itself was built on
-2026-11-13. The app is a thin native shell (Capacitor) that loads `https://linette.app`. It is NOT on Google Play
-yet: that waits on the owner's Play Console account and on one decision (how the first version charges,
-`docs/play-store-listing.md`, section 7).
+2026-11-13. The app is a thin native shell (Capacitor) that loads `https://linette.app`. It is on Google Play's internal
+testing since 2026-11-16, not public yet: what is missing is in `HANDOFF.md`.
 
 Day-to-day rules for working on it are in `CLAUDE.md` (Android app). This file is the longer record.
 
@@ -20,8 +19,9 @@ Day-to-day rules for working on it are in `CLAUDE.md` (Android app). This file i
   install script.
 - `MainActivity`: edge to edge (`EdgeToEdge.enable`), the system launch screen kept until the first page can draw
   (3 s at most), cookies written to disk on pause, a log line when a request fails.
-- Manifest: no backup of the app's data, a `<queries>` entry for the camera intent, coarse and fine location with
-  the hardware marked as not required, no other permission.
+- Manifest: no backup of the app's data, a `<queries>` entry for the camera intent, the location with its hardware
+  marked as not required (precise and approximate until 2026-12-30, the approximate one only since: "Google Play's
+  2027 rules" below), no other permission.
 - Launch screen and icons: black with the white script L (`scripts/android-icons.mjs`, a vector).
 - `native-shell/offline.html`: the page shown when the site can't be loaded, both languages, nothing from the
   network.
@@ -29,8 +29,13 @@ Day-to-day rules for working on it are in `CLAUDE.md` (Android app). This file i
 **The site side** (`src/lib/native-shell.ts`, `src/components/native-shell.tsx`, `globals.css`, the pre-paint script):
 what `CLAUDE.md` lists. Nothing changes in a browser.
 
-**The build** (`.github/workflows/android.yml`): debug APK (about 4 MB) and an unsigned release bundle, then the app
-on emulators (Android 15, which must pass, and Android 17, reported only). No secret is involved.
+**The build** (`.github/workflows/android.yml`), as it is since 2026-12-30: the release bundle, signed with the upload
+key from the repository's secrets, and a second copy of the same shrunk app that the emulators can run (build type
+`emulatorCheck` in `android/app/build.gradle`: the release's code and R8 settings, a debug signature, its WebView open
+to the check through `scripts/android/open-check-build.mjs`). `scripts/android/bundle-check.mjs` then reads the bundle
+and stops the run when Google Play would object. Then the app on emulators: Android 15 (every check must pass),
+Android 11 (the position only, must pass) and Android 17 (reported only). Until 2026-12-30 the emulators ran a debug
+build, not the code Google Play gets.
 
 **The store listing** (`docs/play-store-listing.md`, `store/android/`): texts in English and French, the icon, the
 feature graphic, the declarations and data safety answers. Screenshots wait on the owner (they show a wardrobe).
@@ -67,6 +72,36 @@ feature graphic, the declarations and data safety answers. Screenshots wait on t
   yet, only in a browser with a stand-in bridge: a real phone is the missing check. See `HANDOFF.md` for
   where that run stands.
 
+## Google Play's 2027 rules (2026-12-30)
+
+Google's policy notice of 2026-12-14 holds two rules that version 18, prepared for the first public release, missed:
+
+- **From 2027-02-15, an app with more than 10 MB of code must be shrunk** (at least 25% of it shrunk, optimized and
+  renamed: [help page 18852573](https://support.google.com/googleplay/android-developer/answer/18852573)). Version 18
+  has 16.6 MB of code, not shrunk. R8 is on since: 3.0 MB, 77.1% shrunk, 76.6% optimized, 77.3% renamed, and the
+  bundle went from 6,068 KB to 4,112 KB. Capacitor supports R8 from 8.5.4 on (we have 8.6.0) and RevenueCat brings its
+  own rules: the app needed none.
+- **From 2027-01-27, the precise position only when the approximate one is not enough**
+  ([help page 16909972](https://support.google.com/googleplay/android-developer/answer/16909972)). Version 18 asked for
+  both because Capacitor does, and Capacitor refuses the page before Android 12 when the precise one is missing. The
+  site rounds every position to about 11 km. `MainActivity` now asks the question itself, for the approximate one only.
+  On a phone that updates from version 18 the worst case is being asked once more (not tried).
+
+What proves it (`scripts/android/bundle-check.mjs` on the bundle, then the emulators, runs 19 and 20):
+- Android 15, 36 of 36 checks on the SHRUNK app: the 29 of before; the question names the "approximate location"; a no
+  reaches the page; a yes gives it a position (45.4955, -73.5665, accurate to 2,000 m, for a phone placed at 45.5017,
+  -73.5673); no second question; RevenueCat's library starts, reaches its server and reads the refusal of a made-up
+  key; the Chrome tab of Google's sign-in opens over the app.
+- Android 11, 7 of 7, the position only: the page's request gets through without the precise permission. Its WebView
+  (83, from 2020) can't read the site's styles, so nothing else is looked at there; a phone with Google Play has a
+  current WebView.
+- With the approximate permission alone, WebView asks Google's service for a position from Wi-Fi and cell towers, never
+  the GPS (Chromium, `LocationProviderGmsCore`). It is what the site always asked for (it never sets
+  `enableHighAccuracy`), so nothing changes on a phone. An emulator only has a GPS: the check gives it a place through
+  Android's test providers (`cmd location providers`, Android 12 and later).
+- NOT proven: a real purchase in the shrunk app. The purchase test (`docs/play-billing.md`, section 5) has to run on
+  this version, not on 18.
+
 ## What only the owner can open
 1. Google Play Console organization account (owner account hello@linette.app, D-U-N-S 243370174). The package name
    `app.linette` is permanent once a build is uploaded.
@@ -79,13 +114,11 @@ feature graphic, the declarations and data safety answers. Screenshots wait on t
 
 ## Still to build
 
-### Signing and the first upload
-Play App Signing on. An upload key made once and kept outside the repo; the build already reads it from the
-environment (`ANDROID_KEYSTORE_FILE`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` in
-`android/app/build.gradle`) and takes its version code from `VERSION_CODE` (the workflow passes the run number).
-The workflow then needs the key as repository secrets and a signed `bundleRelease`. This PC has no `keytool`:
-make the key in a workflow run or with a portable JDK 21. Not verified: whether an OpenSSL-made PKCS#12 file works
-as the keystore.
+### Signing and the first upload: DONE 2026-11-16
+Play App Signing is on. The upload key was made once and is kept outside the repo (`HANDOFF.md`, Key paths) and in the
+repository's secrets; the build reads it from the environment (`ANDROID_KEYSTORE_FILE`, `ANDROID_KEYSTORE_PASSWORD`,
+`ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` in `android/app/build.gradle`) and takes its version code from
+`VERSION_CODE` (the workflow passes the run number).
 
 ### The paywall inside the app
 A link to another host opens the phone's browser, so the paywall's Stripe checkout would leave the app, and Google

@@ -322,7 +322,7 @@ function packageState() {
  *  once the person agrees. MainActivity asks the question. Capacitor's own
  *  code would refuse the page before Android 12, for want of the precise
  *  permission. */
-async function checkPosition(sdk) {
+async function checkPosition(page, sdk) {
   // What the installed app declares, every library's manifest merged in.
   const declared = [...new Set([...sh(`dumpsys package ${PKG}`).matchAll(/ACCESS_\w*LOCATION/g)].map((match) => match[0]))];
   check("the app declares the approximate position only", declared.join() === "ACCESS_COARSE_LOCATION", declared.join(", ") || "none declared");
@@ -398,27 +398,7 @@ async function checkPosition(sdk) {
   await waitUntil(() => !questionUp(), 8000);
   await ask();
   const again = await reply("permission_allow_foreground_only_button");
-  let position = await answerThere();
-  if (providers.length && again && !isThere(position)) {
-    // Google's service may keep to its own sources: the same request
-    // through Android's own location service, with Google's set aside.
-    const asked = sh("dumpsys location")
-      .split("\n")
-      .map((line) => line.trim())
-      .filter((line) => /last location|app\.linette|provider(?: \[|:)/i.test(line))
-      .slice(0, 14)
-      .join(" | ");
-    note("nothing through Google's location service", `${JSON.stringify(position)}; Android's side: ${asked.slice(0, 900)}`);
-    sh("pm disable-user --user 0 com.google.android.gms");
-    page.close();
-    sh(`am force-stop ${PKG}`);
-    launch();
-    page = await connect();
-    await waitFor(page, `location.origin === ${JSON.stringify(SITE)} && document.readyState === "complete"`, 60_000);
-    await ask();
-    position = await answerThere();
-    sh("pm enable com.google.android.gms");
-  }
+  const position = await answerThere();
   // Without a place to be found (Android 11), "allowed but not found" is
   // the proof that the app let the page through: refused would be code 1.
   check(
@@ -570,7 +550,7 @@ try {
       )
       .catch((e) => e.message);
     note("the page and its browser", JSON.stringify(shown));
-    await checkPosition(Number(sdk));
+    await checkPosition(page, Number(sdk));
     finish();
   }
 
@@ -776,7 +756,7 @@ try {
   await waitFor(page, splashGone, 30_000);
 
   // --- 6b. "Use my location" for the weather ---
-  await checkPosition(Number(sdk));
+  await checkPosition(page, Number(sdk));
 
   await dismissSystemDialogs();
 
