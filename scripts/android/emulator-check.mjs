@@ -450,18 +450,30 @@ function memoryOf(processes) {
   };
 }
 
+/** Megabytes of Android bitmaps the app holds, which Google Play counts apart
+ *  while the app is in the background. The page's photos are not among them:
+ *  the WebView draws those by itself. NaN when this Android lists none. */
+function bitmapsOf(pid) {
+  const rows = [...sh(`dumpsys meminfo ${pid}`).matchAll(/Bitmap \((?:non)?malloced\):\s+(\d+)\s+(\d+)/g)];
+  const sum = (column) => rows.reduce((total, row) => total + Number(row[column]), 0);
+  if (rows.length) return { total: sum(2) / 1024, text: `${(sum(2) / 1024).toFixed(1)} MB in ${sum(1)} Android bitmaps` };
+  const answer = sh(`am dumpbitmaps ${PKG}`).replace(/\s+/g, " ").trim();
+  return { total: NaN, text: `Android bitmaps not listed (${answer.slice(0, 300) || "no answer"})` };
+}
+
 /** Google Play judges apps on memory from February 15, 2027: anonymous
- *  memory, the WebView's page process included, highest day in ten (the
- *  rule and its sources: docs/android-shell-plan.md, "Google Play's 2027
- *  rules"). The wardrobe is behind the sign-in, so the page gets a stand-in
- *  for a big one: 200 photos at the size a phone loads them, two to a row,
- *  loaded as they come into view like the real ones, scrolled to the end
- *  and left open while the app goes to the background. */
+ *  memory, the WebView's page process included, as a daily 90th percentile
+ *  over seven days (the rule, its sources and what was measured:
+ *  docs/android-shell-plan.md, "Google Play's 2027 rules"). The wardrobe is
+ *  behind the sign-in, so the page gets a stand-in for a big one: 200 photos
+ *  at the size a phone loads them, two to a row, loaded as they come into
+ *  view like the real ones, scrolled to the end and left open while the app
+ *  goes to the background. */
 async function checkMemory(page) {
   const PHOTOS = 200;
   // Megabytes, on phones with 4 GB of memory: the smallest it looks at. This
   // is one short run on one emulator, so the app has to stay under half.
-  const LIMIT = { front: 2048, away: 1024 };
+  const LIMIT = { front: 2048, away: 1024, bitmapsAway: 200 };
   const processes = memoryProcesses();
   const ram = Number(/MemTotal:\s*(\d+)/.exec(sh("cat /proc/meminfo"))?.[1] ?? 0) / 1024 / 1024;
   note("memory, on the launch page", `${memoryOf(processes).text}, on a phone with ${ram.toFixed(1)} GB`);
@@ -515,10 +527,11 @@ async function checkMemory(page) {
   const left = await waitUntil(() => !focusedWindow().includes(PKG), 10_000);
   await sleep(15_000);
   const away = memoryOf(processes);
+  const bitmaps = bitmapsOf(processes[0]?.pid);
   check(
     "and less than half in the background, that page left open",
-    left && processes.length > 1 && away.total < LIMIT.away / 2,
-    `${away.text} after 15 seconds, limit ${LIMIT.away} MB`,
+    left && processes.length > 1 && away.total < LIMIT.away / 2 && !(bitmaps.total >= LIMIT.bitmapsAway / 2),
+    `${away.text} after 15 seconds, limit ${LIMIT.away} MB; ${bitmaps.text}, limit ${LIMIT.bitmapsAway} MB`,
   );
   launch();
   await waitUntil(() => focusedWindow().includes(PKG), 10_000);
