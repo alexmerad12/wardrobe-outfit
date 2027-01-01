@@ -3,9 +3,10 @@
 // carries the app's user agent and the native bridge, lays the page out
 // clear of the system bars, handles Back, keeps cookies across a restart,
 // gives the page the approximate position, opens Android's share sheet and
-// a Chrome tab, starts the purchases library, follows dark mode and shows
-// the offline page. Used by .github/workflows/android.yml (this PC has no
-// Android SDK). No account and no secret: everything happens signed out.
+// a Chrome tab, starts the purchases library, keeps to Google Play's memory
+// limits, follows dark mode and shows the offline page. Used by
+// .github/workflows/android.yml (this PC has no Android SDK). No account
+// and no secret: everything happens signed out.
 //
 //   node scripts/android/emulator-check.mjs <app.apk> [output folder] [position]
 //
@@ -414,6 +415,114 @@ async function checkPosition(page, sdk) {
   const askedAgain = questionUp();
   const next = await answerThere();
   check("the next time Android does not ask again", !askedAgain && next && next.code !== 1, JSON.stringify(next));
+}
+
+// ---------- the memory Google Play counts ----------
+/** The app's processes: its own, and the one that holds the page, which
+ *  Android runs apart under the WebView's name and a user of its own. The
+ *  list of running services says which page process works for the app. */
+function memoryProcesses() {
+  const app = appPid();
+  const pages = new Set();
+  for (const service of sh("dumpsys activity services").split("* ServiceRecord{")) {
+    if (!/sandboxed_process/.test(service) || !service.includes(PKG)) continue;
+    const pid = /\bapp=ProcessRecord\{\w+ (\d+):/.exec(service)?.[1];
+    if (pid) pages.add(pid);
+  }
+  return [...(app ? [{ name: "app", pid: app }] : []), ...[...pages].map((pid) => ({ name: "page", pid }))];
+}
+/** Megabytes each process holds the way Google Play counts them: anonymous
+ *  memory, in RAM or swapped out. NaN when a process can't be read. */
+function memoryOf(processes) {
+  const parts = processes.map(({ name, pid }) => {
+    const read = (command) => {
+      const status = sh(command);
+      const field = (key) => Number(new RegExp(`^${key}:\\s*(\\d+) kB`, "m").exec(status)?.[1] ?? NaN);
+      return { name, counted: (field("RssAnon") + field("VmSwap")) / 1024, all: (field("VmRSS") + field("VmSwap")) / 1024 };
+    };
+    const asShell = read(`cat /proc/${pid}/status`);
+    return Number.isNaN(asShell.counted) ? read(`su 0 cat /proc/${pid}/status`) : asShell;
+  });
+  const sum = (key) => parts.reduce((total, part) => total + part[key], 0);
+  return {
+    total: parts.length ? sum("counted") : NaN,
+    text: `${Math.round(sum("counted"))} MB (${parts.map((part) => `${part.name} ${Math.round(part.counted)}`).join(" + ")}; ${Math.round(sum("all"))} with the shared and file memory Google leaves out)`,
+  };
+}
+
+/** Google Play judges apps on memory from February 15, 2027: anonymous
+ *  memory, the WebView's page process included, highest day in ten (the
+ *  rule and its sources: docs/android-shell-plan.md, "Google Play's 2027
+ *  rules"). The wardrobe is behind the sign-in, so the page gets a stand-in
+ *  for a big one: 200 photos at the size a phone loads them, two to a row,
+ *  loaded as they come into view like the real ones, scrolled to the end
+ *  and left open while the app goes to the background. */
+async function checkMemory(page) {
+  const PHOTOS = 200;
+  // Megabytes, on phones with 4 GB of memory: the smallest it looks at. This
+  // is one short run on one emulator, so the app has to stay under half.
+  const LIMIT = { front: 2048, away: 1024 };
+  const processes = memoryProcesses();
+  const ram = Number(/MemTotal:\s*(\d+)/.exec(sh("cat /proc/meminfo"))?.[1] ?? 0) / 1024 / 1024;
+  note("memory, on the launch page", `${memoryOf(processes).text}, on a phone with ${ram.toFixed(1)} GB`);
+
+  await page.run(`window.__ciWall = "drawing"; (async () => {
+    const wall = document.createElement("div");
+    wall.id = "ci-wall";
+    wall.style.cssText = "position:fixed;inset:0;z-index:2147483647;overflow-y:auto;background:#fff;display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:12px;align-content:start";
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 640;
+    const pen = canvas.getContext("2d", { willReadFrequently: true });
+    for (let i = 0; i < ${PHOTOS}; i++) {
+      pen.fillStyle = "#fff";
+      pen.fillRect(0, 0, 640, 640);
+      for (let j = 0; j < 40; j++) {
+        pen.fillStyle = "hsl(" + Math.random() * 360 + " 60% " + (20 + Math.random() * 60) + "%)";
+        pen.fillRect(Math.random() * 600, Math.random() * 600, 20 + Math.random() * 160, 20 + Math.random() * 160);
+      }
+      const file = await new Promise((done) => canvas.toBlob(done, "image/jpeg", 0.8));
+      const photo = new Image(640, 640);
+      photo.loading = "lazy";
+      photo.decoding = "async";
+      photo.style.cssText = "width:100%;height:auto;aspect-ratio:1";
+      photo.src = URL.createObjectURL(file);
+      wall.append(photo);
+    }
+    document.body.append(wall);
+    window.__ciWall = "ready";
+  })().catch((e) => { window.__ciWall = "error: " + (e && e.message); }); true`);
+  const wall = await waitFor(page, "window.__ciWall !== 'drawing' && window.__ciWall", 90_000);
+
+  let front = memoryOf(processes);
+  for (let step = 1; step <= 80; step++) {
+    const atTheEnd = await page.run(
+      "(() => { const wall = document.getElementById('ci-wall'); if (!wall) return true; wall.scrollTop += innerHeight * 0.8; return wall.scrollTop + wall.clientHeight >= wall.scrollHeight - 2; })()",
+    );
+    await sleep(250);
+    if (step % 5 && !atTheEnd) continue;
+    const now = memoryOf(processes);
+    if (!(now.total <= front.total)) front = now;
+    if (atTheEnd) break;
+  }
+  const shown = await page.run("[...document.querySelectorAll('#ci-wall img')].filter((photo) => photo.complete && photo.naturalWidth === 640).length");
+  check(
+    `with ${PHOTOS} photos on the page the app uses less than half the memory Google Play allows`,
+    wall === "ready" && shown > PHOTOS * 0.9 && processes.length > 1 && front.total < LIMIT.front / 2,
+    `${front.text} at most, limit ${LIMIT.front} MB; ${shown} photos shown${wall === "ready" ? "" : ` (${wall ?? "never drawn"})`}`,
+  );
+
+  sh("input keyevent KEYCODE_HOME");
+  const left = await waitUntil(() => !focusedWindow().includes(PKG), 10_000);
+  await sleep(15_000);
+  const away = memoryOf(processes);
+  check(
+    "and less than half in the background, that page left open",
+    left && processes.length > 1 && away.total < LIMIT.away / 2,
+    `${away.text} after 15 seconds, limit ${LIMIT.away} MB`,
+  );
+  launch();
+  await waitUntil(() => focusedWindow().includes(PKG), 10_000);
+  await page.run("(() => { const wall = document.getElementById('ci-wall'); wall?.querySelectorAll('img').forEach((photo) => URL.revokeObjectURL(photo.src)); wall?.remove(); return true; })()");
 }
 
 // ---------- the run ----------
@@ -856,6 +965,11 @@ try {
     await waitUntil(() => focusedWindow().includes(`${PKG}/`), 8000);
     note("what the page heard about the tab", (await waitFor(page, "window.__ciTab !== 'asked' && window.__ciTab", 6000)) ?? "nothing");
   } else note("the tab for Google's sign-in", "not checked: this Android has no Chrome");
+
+  // --- 7e. Memory, as Google Play counts it ---
+  await dismissSystemDialogs();
+  await checkMemory(page);
+  await dismissSystemDialogs();
 
   // --- 8. Dark mode follows the phone while the app is open ---
   sh("cmd uimode night yes");
