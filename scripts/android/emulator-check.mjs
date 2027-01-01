@@ -400,12 +400,14 @@ async function checkPosition(page, sdk) {
   await ask();
   const again = await reply("permission_allow_foreground_only_button");
   const position = await answerThere();
-  // Without a place to be found (Android 11), "allowed but not found" is
-  // the proof that the app let the page through: refused would be code 1.
+  // Android 11 has no made-up place: on some runs Google's service finds the
+  // emulator somewhere, on others nowhere. "Allowed but not found" is proof
+  // enough that the app let the page through: refused would be code 1.
+  const found = typeof position?.latitude === "number";
   check(
     "a yes gives the page a position",
-    again && (providers.length ? isThere(position) : [2, 3].includes(position?.code)),
-    `${JSON.stringify(position ?? "no answer")}${providers.length ? ` for a phone at ${PLACE.join(", ")}` : " (allowed, but this emulator has nothing to find it with)"}`,
+    again && (providers.length ? isThere(position) : found || [2, 3].includes(position?.code)),
+    `${JSON.stringify(position ?? "no answer")}${providers.length ? ` for a phone at ${PLACE.join(", ")}` : found ? " (found by Google's service)" : " (allowed, but nothing finds this emulator)"}`,
   );
 
   // 3. The answer is remembered by Android: no second question.
@@ -432,13 +434,19 @@ function memoryProcesses() {
   return [...(app ? [{ name: "app", pid: app }] : []), ...[...pages].map((pid) => ({ name: "page", pid }))];
 }
 /** Megabytes each process holds the way Google Play counts them: anonymous
- *  memory, in RAM or swapped out. NaN when a process can't be read. */
+ *  memory, in RAM or swapped out. NaN when a process can't be read.
+ *
+ *  Google counts Android's bitmaps apart while the app is in the background.
+ *  Android 15 does not list them, so this gives the most they can be: all the
+ *  anonymous and shared memory of the app's own process. (The page's photos
+ *  are not Android bitmaps, the WebView draws those by itself.) */
 function memoryOf(processes) {
   const parts = processes.map(({ name, pid }) => {
     const read = (command) => {
       const status = sh(command);
       const field = (key) => Number(new RegExp(`^${key}:\\s*(\\d+) kB`, "m").exec(status)?.[1] ?? NaN);
-      return { name, counted: (field("RssAnon") + field("VmSwap")) / 1024, all: (field("VmRSS") + field("VmSwap")) / 1024 };
+      const counted = field("RssAnon") + field("VmSwap");
+      return { name, counted: counted / 1024, all: (field("VmRSS") + field("VmSwap")) / 1024, bitmaps: (counted + field("RssShmem")) / 1024 };
     };
     const asShell = read(`cat /proc/${pid}/status`);
     return Number.isNaN(asShell.counted) ? read(`su 0 cat /proc/${pid}/status`) : asShell;
@@ -446,19 +454,9 @@ function memoryOf(processes) {
   const sum = (key) => parts.reduce((total, part) => total + part[key], 0);
   return {
     total: parts.length ? sum("counted") : NaN,
+    bitmapsAtMost: parts.find((part) => part.name === "app")?.bitmaps ?? NaN,
     text: `${Math.round(sum("counted"))} MB (${parts.map((part) => `${part.name} ${Math.round(part.counted)}`).join(" + ")}; ${Math.round(sum("all"))} with the shared and file memory Google leaves out)`,
   };
-}
-
-/** Megabytes of Android bitmaps the app holds, which Google Play counts apart
- *  while the app is in the background. The page's photos are not among them:
- *  the WebView draws those by itself. NaN when this Android lists none. */
-function bitmapsOf(pid) {
-  const rows = [...sh(`dumpsys meminfo ${pid}`).matchAll(/Bitmap \((?:non)?malloced\):\s+(\d+)\s+(\d+)/g)];
-  const sum = (column) => rows.reduce((total, row) => total + Number(row[column]), 0);
-  if (rows.length) return { total: sum(2) / 1024, text: `${(sum(2) / 1024).toFixed(1)} MB in ${sum(1)} Android bitmaps` };
-  const answer = sh(`am dumpbitmaps ${PKG}`).replace(/\s+/g, " ").trim();
-  return { total: NaN, text: `Android bitmaps not listed (${answer.slice(0, 300) || "no answer"})` };
 }
 
 /** Google Play judges apps on memory from February 15, 2027: anonymous
@@ -527,11 +525,10 @@ async function checkMemory(page) {
   const left = await waitUntil(() => !focusedWindow().includes(PKG), 10_000);
   await sleep(15_000);
   const away = memoryOf(processes);
-  const bitmaps = bitmapsOf(processes[0]?.pid);
   check(
     "and less than half in the background, that page left open",
-    left && processes.length > 1 && away.total < LIMIT.away / 2 && !(bitmaps.total >= LIMIT.bitmapsAway / 2),
-    `${away.text} after 15 seconds, limit ${LIMIT.away} MB; ${bitmaps.text}, limit ${LIMIT.bitmapsAway} MB`,
+    left && processes.length > 1 && away.total < LIMIT.away / 2 && away.bitmapsAtMost < LIMIT.bitmapsAway,
+    `${away.text} after 15 seconds, limit ${LIMIT.away} MB; Android bitmaps ${Math.round(away.bitmapsAtMost)} MB at most, limit ${LIMIT.bitmapsAway} MB`,
   );
   launch();
   await waitUntil(() => focusedWindow().includes(PKG), 10_000);

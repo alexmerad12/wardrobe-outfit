@@ -31,6 +31,9 @@ const eslintConfig = defineConfig([
     // The Android project (docs/android-shell-plan.md): Gradle output and
     // the scripts Capacitor copies into it are not ours to lint.
     "android/**",
+    // Other checkouts of this repo (git worktrees) and their builds: four of
+    // them made lint read 3,746 files that are not this checkout's.
+    ".claude/**",
   ]),
 ]);
 
