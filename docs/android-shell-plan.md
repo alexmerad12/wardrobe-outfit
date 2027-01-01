@@ -35,7 +35,8 @@ key from the repository's secrets, and a second copy of the same shrunk app that
 to the check through `scripts/android/open-check-build.mjs`). `scripts/android/bundle-check.mjs` then reads the bundle
 and stops the run when Google Play would object. Then the app on emulators: Android 15 (every check must pass),
 Android 11 (the position only, must pass) and Android 17 (reported only). Until 2026-12-30 the emulators ran a debug
-build, not the code Google Play gets.
+build, not the code Google Play gets. The run's notice "Gradle 8.14.3 is out of date" needs nothing: it is the version
+Capacitor 8.6.0 ships (checked against its own template, 2027-01-01), and it moves with Capacitor.
 
 **The store listing** (`docs/play-store-listing.md`, `store/android/`): texts in English and French, the icon, the
 feature graphic, the declarations and data safety answers. Screenshots wait on the owner (they show a wardrobe).
@@ -72,9 +73,13 @@ feature graphic, the declarations and data safety answers. Screenshots wait on t
   yet, only in a browser with a stand-in bridge: a real phone is the missing check. See `HANDOFF.md` for
   where that run stands.
 
-## Google Play's 2027 rules (2026-12-30)
+## Google Play's 2027 rules (2026-12-30, memory 2027-01-01)
 
-Google's policy notice of 2026-12-14 holds two rules that version 18, prepared for the first public release, missed:
+Google's policy notice of 2026-12-14 holds two rules that version 18, prepared for the first public release, missed (the
+first two below). The rest of its December announcements was read on 2027-01-01
+([the deadlines](https://support.google.com/googleplay/android-developer/table/12921780)): only the memory rule was left
+to measure. The others with a date (contacts, call log, geofencing, AppFunctions, local network, subscriptions with an
+eligibility-based discount) are about things Linette does not do.
 
 - **From 2027-02-15, an app with more than 10 MB of code must be shrunk** (at least 25% of it shrunk, optimized and
   renamed: [help page 18852573](https://support.google.com/googleplay/android-developer/answer/18852573)). Version 18
@@ -86,6 +91,12 @@ Google's policy notice of 2026-12-14 holds two rules that version 18, prepared f
   both because Capacitor does, and Capacitor refuses the page before Android 12 when the precise one is missing. The
   site rounds every position to about 11 km. `MainActivity` now asks the question itself, for the approximate one only.
   On a phone that updates from version 18 the worst case is being asked once more (not tried).
+- **From 2027-02-15, memory** ([help page 18852573](https://support.google.com/googleplay/android-developer/answer/18852573),
+  still marked "Preview", and [what is counted](https://developer.android.com/google/play/vitals/memory-usage)). Google
+  reads the app's anonymous memory on real phones, in RAM or swapped out, the WebView's page process included, as a daily
+  90th percentile over 7 days. For an app on a phone with 4 GB, the smallest that has a limit: 2 GB in front, 1 GB in the
+  background, and 200 MB of bitmaps in the background; bigger phones are allowed more. Past the limits, Google Play may
+  show the app less and hold back its updates. Linette stays far below (next list).
 
 What proves it (`scripts/android/bundle-check.mjs` on the bundle, then the emulators; version 21, built from main, run
 52835374266):
@@ -100,8 +111,18 @@ What proves it (`scripts/android/bundle-check.mjs` on the bundle, then the emula
   the GPS (Chromium, `LocationProviderGmsCore`). It is what the site always asked for (it never sets
   `enableHighAccuracy`), so nothing changes on a phone. An emulator only has a GPS: the check gives it a place through
   Android's test providers (`cmd location providers`, Android 12 and later).
+- Memory, on the same app (run 53212729638, 2027-01-01, Android 15, 38 of 38 checks with the two new ones): 152 MB on the
+  launch page, 169 MB at most with 200 photos scrolled through, 162 MB in the background with that page left open. The
+  limits are 2,048 and 1,024 MB. Each figure is the app's process plus the page's. What it is not: the real wardrobe (the
+  check is signed out, so the 200 photos are drawn for it, at the size a phone loads a wardrobe card), or a real phone
+  (one emulator with 2.4 GB). Google's own reading shows in the Play Console, Android vitals, once people use the app. The
+  check runs on every build and fails above HALF a limit.
+- The same three figures two runs later (run 53215810767): 149, 165 and 157 MB. Android's own bitmaps, which Google
+  counts apart in the background (limit 200 MB, on Android 16 and later): 86 MB at most. Android 15 does not list them, so
+  that is everything the app's own process holds, bitmaps or not. The page's photos are not among them: the WebView draws
+  those itself.
 - NOT proven: a real purchase in the shrunk app. The purchase test (`docs/play-billing.md`, section 5) has to run on
-  this version, not on 18.
+  this version, not on 18. Nor memory on Android 16 and later: GitHub's emulators past 15 cannot start the app (above).
 
 ## What only the owner can open
 1. Google Play Console organization account (owner account hello@linette.app, D-U-N-S 243370174). The package name

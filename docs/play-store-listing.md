@@ -228,18 +228,18 @@ None of it is processed "ephemerally" in Google's sense except the position sent
    environment (`android/app/build.gradle`: `ANDROID_KEYSTORE_FILE`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`,
    `ANDROID_KEY_PASSWORD`). Until it exists the workflow builds the release bundle unsigned.
 3. Upload the bundle to internal testing first (the owner's own phone), then production. An organization account is
-   not subject to the 12-testers-for-14-days rule that applies to new personal accounts. **Don't publish version 18**
-   (1.0.0, on internal testing since 2026-11-19): it misses two of Google's 2027 rules
-   (`docs/android-shell-plan.md`, "Google Play's 2027 rules"). **The version to publish is 21**, built from main on
-   2026-12-30 (run 52835374266, commit 8e6ba2a). Its signed bundle is the artifact `linette-release-aab-21` of the
-   Android workflow, kept until 2027-01-29: past that, run the workflow again, it makes a higher version of the same app.
-   The order: that version on internal testing, the purchase test of `docs/play-billing.md` (section 5) passes on it,
-   the phone of step 5 below is replaced, then the countries of section 3, the release and Google's review. Managed
+   not subject to the 12-testers-for-14-days rule that applies to new personal accounts. **The version to publish is
+   21**, built from main on 2026-12-30 (run 52835374266, commit 8e6ba2a; sha256 of the signed bundle 939d968f…ae49b9e).
+   It is in the Play Console since 2027-01-01, so nothing depends on GitHub's copy any more (the artifact
+   `linette-release-aab-21`, gone on 2027-01-29). Version 18 missed two of Google's 2027 rules
+   (`docs/android-shell-plan.md`, "Google Play's 2027 rules") and is retired.
+   PREPARED, nothing sent: version 21 is the internal testing release since 2027-01-01, 5:27 PM, and the only version
+   in the production draft, "21 (1.0.0)", with the notes of step 4 in the three listing languages; Google's preview
+   showed no error, no warning and no phone lost. The four countries of section 3 are saved on the production track
+   (pending changes).
+   The order from here: the purchase test of `docs/play-billing.md` (section 5) passes on version 21, the phone of
+   step 5 below is replaced, then, on the owner's OK, the countries and the release go to Google's review. Managed
    publishing is off: what Google approves is public at once.
-   PREPARED 2026-12-30, nothing sent: the four countries are saved on the production track (pending changes), and a
-   production release is saved as a draft with the notes of step 4 in the three listing languages. The draft still
-   holds version 18: swap it for the new one. Sending them for review waits for the purchase test, the phone and the
-   owner's OK.
 4. Release notes, first version. English: "First version of Linette for Android." French: "Première version de
    Linette pour Android."
 5. Before the production release (the owner's ask, 2026-11-16): the developer account's public phone, set at signup,

@@ -6,6 +6,23 @@ Public repo: technical facts only, no keys, accounts or client details.
 
 ## Confirmed
 
+### Google Cloud refused the service account's key, then Google Play's own sender (2027-01-01)
+- **Symptom:** in the new Google Cloud project, making a JSON key for the service account was refused, and so was giving `google-play-developer-notifications@system.gserviceaccount.com` (the account Google Play sends its notifications with) the right to publish to our topic: "Échec de la mise à jour de la stratégie IAM", only members of the allowed domains can be added.
+- **Cause:** "secure by default". An organization made on or after 2024-05-03 starts with rules that forbid both: `iam.managed.disableServiceAccountKeyCreation` (no service account keys) and `iam.allowedPolicyMemberDomains` (only members of our own domain, and Google Play's sender is Google's). A Workspace account's projects always sit in such an organization. RevenueCat and Google Play both need what the rules forbid.
+- **Fix, for the one project only (the owner's yes, 2026-12-30), each rule off just long enough to do the one thing:** IAM & Admin > Organization policies, the PROJECT chosen at the top > the rule > Manage policy > "Override parent's policy", with "Replace" and "Allow all" for the domain rule. Do the one thing, then put "Inherit parent's policy" back and re-read it. The key rule was off for about 5 minutes, the domain rule for under 3. What was added stays valid afterwards: the domain rule only looks when a permission is added.
+- **Who may change a rule:** the Workspace super admin cannot at first, but can give itself the role "Organization Policy Administrator" (`roles/orgpolicy.policyAdmin`) on the organization. It was taken back the same day, once both things were done.
+- **May come back:** a new key, or RevenueCat's "Connect to Google" answering that a user does "not belong to a permitted customer".
+
+### The Android 11 emulator failed "a yes gives the page a position" with an app that had passed (2027-01-01)
+- **Symptom:** Android run 23 failed on that one check, one hour after run 22 passed it. The app was the same: only the check's own file had changed in between, and not that step.
+- **Cause:** the check, not the app. It expected "allowed, but nothing found" on Android 11, because an emulator has nothing to be found with there. On run 23 the phone's location service did answer (39.2, -123.2, accurate to 2,000 m), so the page got the position it had asked for and the check called that a failure.
+- **Fix:** on Android 11 a position counts as well as "not found" (codes 2 and 3). A refusal (code 1) still fails: it is what the app did before Android 12 without the precise permission. On Android 12 and later the check still wants the made-up place.
+
+### `npm run lint` took minutes on the owner's PC (2027-01-01)
+- **Symptom:** still running after four and a half minutes, with 1 GB of memory free; on GitHub the same command takes seconds.
+- **Cause:** it also read the other checkouts of this repo kept in `.claude/worktrees` (git worktrees of other sessions), their `.next` builds included: 3,746 files on top of our 289. `.next/**` in the ignore list only covers this checkout's own.
+- **Fix:** `.claude/**` is ignored in `eslint.config.mjs`: 49 s on the same PC with the same free memory. The type check and the unit tests never read those folders.
+
 ### Android app: the version prepared for the public release missed two of Google Play's 2027 rules (found and fixed 2026-12-30)
 - **Symptom:** none yet. Google's policy notice of 2026-12-14 sat unread in the Play Console; the bundle explorer rated version 18's optimization "weak" (4% obfuscated).
 - **Cause:** (1) R8 was off (`minifyEnabled false`, the Capacitor template's default): 16.6 MB of code, over the 10 MB above which Google wants at least 25% of it shrunk, optimized and renamed from 2027-02-15. (2) The manifest asked for the precise position next to the approximate one, because Capacitor asks for both and refuses the page before Android 12 when the precise one is missing (`BridgeWebChromeClient`); from 2027-01-27 Google allows it only to an app the approximate one is not enough for, and the site rounds to 11 km.

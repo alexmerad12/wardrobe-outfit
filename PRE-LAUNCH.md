@@ -66,7 +66,7 @@ Running list of what's done and what remains before full public launch (vs. frie
 - [x] Capacitor wrap, Android: done 2026-11-13 (`android/`, built and tried on emulators by `.github/workflows/android.yml`).
 - [ ] Capacitor wrap, iOS (needs a Mac with Xcode).
 - [ ] **Before the Android app can be published: its subscription must work.** Decided 2026-11-13: Google Play billing through RevenueCat. Built and set up; what is missing, and the purchase test that must pass first, are in `docs/play-billing.md`.
-- [x] ~~Upload key and Play App Signing~~: done, version 18 is on internal testing since 2026-11-19 (`HANDOFF.md`).
+- [x] ~~Upload key and Play App Signing~~: done, version 21, the one to publish, is on internal testing since 2027-01-01 (`HANDOFF.md`).
 - [x] ~~Bundle ID decided + locked~~: `app.linette`, permanent on Google Play since the first upload (2026-11-16). Apple's record takes the same one.
 - [ ] Apple Sign In (required by Apple guideline 4.8 since Google OAuth is offered on iOS).
 - [x] ~~Google sign-in inside the Android app~~: done without the native plugin, in a Chrome tab (`@capacitor/browser`), and it works on the owner's phone since 2026-11-22 (`HANDOFF.md`). iOS: decide with its own wrap.
@@ -87,7 +87,7 @@ Running list of what's done and what remains before full public launch (vs. frie
 
 ### Subscriptions
 - [x] Web billing LIVE on Stripe (checkout, webhook, billing portal; CLAUDE.md "Billing (Stripe)"): CA$6.99/week, or CA$79.99/year with a 7-day trial on a first subscription (the trial moved from the weekly plan to the yearly one on 2026-11-26; the yearly price was CA$59.99 until 2026-11-13). Accounts created before 2026-06-12 are grandfathered free. No real subscribers yet.
-- [ ] Android app: the paywall and Restore Purchases are live in the app, and the RevenueCat project exists (2026-12-30). Left: the server's key, Google's service account and the purchase test on a real phone (`docs/play-billing.md`).
+- [ ] Android app: the paywall and Restore Purchases are live in the app, and the RevenueCat project exists (2026-12-30), the server's key and Google's service account too (2027-01-01). Left: the owner drops Google's key file into RevenueCat, then the purchase test on a real phone (`docs/play-billing.md`).
 - [ ] iOS app: the same through StoreKit (RevenueCat covers both), with its own wrap.
 - [x] ~~`<SubscriptionGuard>` wrapper~~: done as the middleware page gate (`src/lib/supabase/proxy.ts`), which sends non-subscribers to `/paywall`, plus the API 402 gate (`src/lib/require-subscription.ts`).
 - [x] ~~Pricing / plan selection page~~: `/paywall` (annual pre-selected).
