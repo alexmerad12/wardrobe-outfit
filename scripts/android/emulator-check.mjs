@@ -4,7 +4,8 @@
 // clear of the system bars, handles Back, keeps cookies across a restart,
 // gives the page the approximate position, opens Android's share sheet and
 // a Chrome tab, starts the purchases library, keeps to Google Play's memory
-// limits, follows dark mode and shows the offline page. Used by
+// limits, follows dark mode, takes back the link from Google's sign-in
+// (also after Android closed the app) and shows the offline page. Used by
 // .github/workflows/android.yml (this PC has no Android SDK). No account
 // and no secret: everything happens signed out.
 //
@@ -109,6 +110,20 @@ function whyTheAppDied() {
   const excerpt = at === -1 ? "the crash log has no entry for the app" : crashLog.slice(Math.max(0, at - 400), at + 1400).replace(/\s*\n\s*/g, " | ");
   return `${exits || "no exit record"} || ${excerpt}`.slice(0, 2600);
 }
+/** What Android wrote down about the end of that one process of the app
+ *  (it can take a moment), and the last apps its memory killer closed. */
+async function howItEnded(pid) {
+  let record;
+  for (let i = 0; i < 5 && !record; i++) {
+    if (i) await sleep(1000);
+    record = sh(`dumpsys activity exit-info ${PKG}`)
+      .split(/ApplicationExitInfo #\d+:/)
+      .find((block) => new RegExp(`\\bpid=${pid}\\b`).test(block));
+  }
+  const lines = (record ?? "").split("\n").map((line) => line.trim());
+  const kills = sh("logcat -d -v brief -s lowmemorykiller:I | grep -F Kill | tail -n 2").replace(/\s*\n\s*/g, " | ").trim();
+  return `${lines.filter((line) => /reason=|importance=/.test(line)).join(" ; ").slice(0, 400) || "Android kept no record of its end"}${kills ? ` ; memory killer: ${kills.slice(0, 500)}` : ""}`;
+}
 
 /** The first crash of Android's own processes in the crash log, or what
  *  the main log says about the system being restarted. */
@@ -199,16 +214,19 @@ function brightness(png, from = 0, to = 1) {
 
 // ---------- the WebView's debugging socket ----------
 class Devtools {
-  static async open(url) {
+  /** Connects to a page of the app's process with that number. */
+  static async open(url, pid) {
     const socket = new WebSocket(url);
     await new Promise((resolve, reject) => {
       socket.addEventListener("open", resolve, { once: true });
       socket.addEventListener("error", () => reject(new Error("the debugging socket refused the connection")), { once: true });
     });
-    return new Devtools(socket);
+    return new Devtools(socket, pid);
   }
-  constructor(socket) {
+  constructor(socket, pid) {
     this.socket = socket;
+    this.pid = pid;
+    this.gone = false;
     this.lastId = 0;
     this.waiting = new Map();
     socket.addEventListener("message", (message) => {
@@ -219,8 +237,15 @@ class Devtools {
       if (data.error) waiter.reject(new Error(data.error.message));
       else waiter.resolve(data.result);
     });
+    // The connection ends with the page: nothing will answer any more.
+    socket.addEventListener("close", () => {
+      this.gone = true;
+      for (const waiter of this.waiting.values()) waiter.reject(new Error("the page is gone"));
+      this.waiting.clear();
+    });
   }
   send(method, params = {}) {
+    if (this.gone) return Promise.reject(new Error(`${method}: the page is gone`));
     const id = ++this.lastId;
     return new Promise((resolve, reject) => {
       this.waiting.set(id, { resolve, reject });
@@ -261,7 +286,7 @@ async function connect(timeoutMs = 150_000) {
         adb(["forward", `tcp:${PORT}`, `localabstract:webview_devtools_remote_${pid}`]);
         const pages = await (await fetch(`http://127.0.0.1:${PORT}/json`, { signal: AbortSignal.timeout(5000) })).json();
         const page = pages.find((entry) => entry.type === "page" && entry.webSocketDebuggerUrl);
-        if (page) return await Devtools.open(page.webSocketDebuggerUrl);
+        if (page) return await Devtools.open(page.webSocketDebuggerUrl, pid);
         last = "the WebView lists no page yet";
       } catch (error) {
         last = error.message;
@@ -302,6 +327,29 @@ const splashGone = "!document.querySelector('.launch-splash') && document.readyS
 let foregroundUser = "0";
 function launch() {
   return sh(`am start --user ${foregroundUser} -n ${ACTIVITY}`);
+}
+/** The page to go on with, once the app is back after something else was in
+ *  front of it. A phone short of memory closes apps that are covered, and
+ *  this emulator has 2.4 GB: it closed the app under Chrome's tab on
+ *  January 1, 2027, and the check waited for answers from a page that was
+ *  gone. The app then starts over with a new page. That is Android's doing:
+ *  the report says so and the check goes on there. Any other end fails: a
+ *  crash, an app that stopped responding or left by itself, no record at
+ *  all, or a page that is silent while the app still runs. */
+async function pageAfter(page, what) {
+  const sameProcess = appPid() === page.pid;
+  if (sameProcess && (await page.run("true").catch(() => false))) return page;
+  const ended = sameProcess ? "the app still runs, but its page no longer answers" : await howItEnded(page.pid);
+  // Android's numbers (ApplicationExitInfo): 3 low memory, 10 and up asked
+  // for from outside the app, 2 ended by a signal (9 is the memory killer's).
+  const byAndroid = /\breason=(3|1\d)\b/.test(ended) || /\breason=2\b.*\bstatus=9\b/.test(ended);
+  if (byAndroid) note(`Android closed the app during ${what}`, ended);
+  else check(`the app is still there after ${what}`, false, ended);
+  page.close();
+  if (!appPid()) launch();
+  const fresh = await connect();
+  await waitFor(fresh, splashGone, 45_000);
+  return fresh;
 }
 /** Who is in front, which users exist, and what Android knows about the
  *  app for each of them. */
@@ -466,7 +514,7 @@ function memoryOf(processes) {
  *  behind the sign-in, so the page gets a stand-in for a big one: 200 photos
  *  at the size a phone loads them, two to a row, loaded as they come into
  *  view like the real ones, scrolled to the end and left open while the app
- *  goes to the background. */
+ *  goes to the background. Returns the page to go on with. */
 async function checkMemory(page) {
   const PHOTOS = 200;
   // Megabytes, on phones with 4 GB of memory: the smallest it looks at. This
@@ -525,14 +573,18 @@ async function checkMemory(page) {
   const left = await waitUntil(() => !focusedWindow().includes(PKG), 10_000);
   await sleep(15_000);
   const away = memoryOf(processes);
-  check(
-    "and less than half in the background, that page left open",
-    left && processes.length > 1 && away.total < LIMIT.away / 2 && away.bitmapsAtMost < LIMIT.bitmapsAway,
-    `${away.text} after 15 seconds, limit ${LIMIT.away} MB; Android bitmaps ${Math.round(away.bitmapsAtMost)} MB at most, limit ${LIMIT.bitmapsAway} MB`,
-  );
+  if (appPid() !== page.pid) note("memory in the background", "not measured: the app was closed before the 15 seconds were over");
+  else
+    check(
+      "and less than half in the background, that page left open",
+      left && processes.length > 1 && away.total < LIMIT.away / 2 && away.bitmapsAtMost < LIMIT.bitmapsAway,
+      `${away.text} after 15 seconds, limit ${LIMIT.away} MB; Android bitmaps ${Math.round(away.bitmapsAtMost)} MB at most, limit ${LIMIT.bitmapsAway} MB`,
+    );
   launch();
   await waitUntil(() => focusedWindow().includes(PKG), 10_000);
-  await page.run("(() => { const wall = document.getElementById('ci-wall'); wall?.querySelectorAll('img').forEach((photo) => URL.revokeObjectURL(photo.src)); wall?.remove(); return true; })()");
+  const after = await pageAfter(page, "the time in the background");
+  await after.run("(() => { const wall = document.getElementById('ci-wall'); wall?.querySelectorAll('img').forEach((photo) => URL.revokeObjectURL(photo.src)); wall?.remove(); return true; })()");
+  return after;
 }
 
 // ---------- the run ----------
@@ -893,6 +945,7 @@ try {
   check("Android's share sheet opens for that file", sheet, focusedWindow());
   sh("input keyevent KEYCODE_BACK");
   await waitUntil(() => focusedWindow().includes(PKG), 8000);
+  page = await pageAfter(page, "the share sheet");
   note("share promise after the sheet was closed", await waitFor(page, "window.__ciShare !== 'pending' && window.__ciShare", 6000) ?? "still pending");
 
   // --- 7b. Photo fields: adding a piece starts with one ---
@@ -929,6 +982,7 @@ try {
       launch();
       await waitUntil(() => !leftApp(), 8000);
     }
+    page = await pageAfter(page, field.capture ? "the camera app" : "the photo picker");
   }
 
   // --- 7c. Purchases: RevenueCat's code after R8 ---
@@ -958,12 +1012,15 @@ try {
   );
 
   // --- 7d. The Chrome tab Google's sign-in opens in ---
-  if (/^package:/m.test(sh("pm path com.android.chrome"))) {
-    const inChrome = () => /mCurrentFocus=Window\{[^}]*com\.android\.chrome/.test(focusedWindow());
+  const hasChrome = /^package:/m.test(sh("pm path com.android.chrome"));
+  const openTab = async () => {
     await page.run(
       `window.__ciTab = "asked"; Capacitor.Plugins.Browser.addListener("browserFinished", () => { window.__ciTab = "closed"; }); Capacitor.Plugins.Browser.open({ url: ${JSON.stringify(`${SITE}/privacy`)} }).catch((e) => { window.__ciTab = "error: " + (e && e.message); }); true`,
     );
-    const tab = await waitUntil(inChrome, 25_000);
+    return waitUntil(() => /mCurrentFocus=Window\{[^}]*com\.android\.chrome/.test(focusedWindow()), 25_000);
+  };
+  if (hasChrome) {
+    const tab = await openTab();
     check("the tab for Google's sign-in opens over the app", tab, focusedWindow());
     // (A Chrome that never ran shows its welcome screens first: Back leaves
     // them, and the tab with them.)
@@ -973,12 +1030,14 @@ try {
     }
     if (!focusedWindow().includes(`${PKG}/`)) launch();
     await waitUntil(() => focusedWindow().includes(`${PKG}/`), 8000);
-    note("what the page heard about the tab", (await waitFor(page, "window.__ciTab !== 'asked' && window.__ciTab", 6000)) ?? "nothing");
+    const asker = page;
+    page = await pageAfter(page, "the Chrome tab");
+    if (page === asker) note("what the page heard about the tab", (await waitFor(page, "window.__ciTab !== 'asked' && window.__ciTab", 6000)) ?? "nothing");
   } else note("the tab for Google's sign-in", "not checked: this Android has no Chrome");
 
   // --- 7e. Memory, as Google Play counts it ---
   await dismissSystemDialogs();
-  await checkMemory(page);
+  page = await checkMemory(page);
   await dismissSystemDialogs();
 
   // --- 8. Dark mode follows the phone while the app is open ---
@@ -1012,24 +1071,67 @@ try {
   // take it (no second copy of the app on top), and the site must try the
   // code, which fails and lands on the sign-in page with its error line.
   await dismissSystemDialogs();
+  const sendReturnLink = (code) => sh(`am start --user ${foregroundUser} -a android.intent.action.VIEW -d 'app.linette://auth/callback?code=${code}&next=%2F'`);
+  const codeTried = "location.pathname === '/login' && new URLSearchParams(location.search).has('error') && !!document.querySelector('p.auth-error[role=alert]')";
+  const copiesOfTheApp = () =>
+    new Set([...sh("dumpsys activity activities").matchAll(/ActivityRecord\{(\w+) [^}]*app\.linette\/\.MainActivity/g)].map((m) => m[1])).size;
   const pidBeforeReturn = appPid();
-  const returnStart = sh(`am start --user ${foregroundUser} -a android.intent.action.VIEW -d 'app.linette://auth/callback?code=ci-made-up-code&next=%2F'`);
+  const returnStart = sendReturnLink("ci-made-up-code");
   note("what Android answered to the return link", returnStart.replace(/\s+/g, " ").trim().slice(0, 300));
-  const tried = await waitFor(
-    page,
-    "location.pathname === '/login' && new URLSearchParams(location.search).has('error') && !!document.querySelector('p.auth-error[role=alert]')",
-    30_000,
-  );
+  const tried = await waitFor(page, codeTried, 30_000);
   capture("06b-sign-in-return");
   check(
     "the return link from Google's sign-in reaches the open app, which tries the code on the site",
     Boolean(tried) && appPid() === pidBeforeReturn,
     await page.run("location.href").catch((e) => e.message),
   );
-  const copies = new Set(
-    [...sh("dumpsys activity activities").matchAll(/ActivityRecord\{(\w+) [^}]*app\.linette\/\.MainActivity/g)].map((m) => m[1]),
-  ).size;
-  check("the return link opens no second copy of the app", copies === 1, `${copies} MainActivity record(s)`);
+  check("the return link opens no second copy of the app", copiesOfTheApp() === 1, `${copiesOfTheApp()} MainActivity record(s)`);
+
+  // --- 8c. The same way back to an app that was closed meanwhile ---
+  // Chrome covers the app while the person is at Google, and a phone short of
+  // memory closes covered apps. The link then has to start the app again and
+  // still reach the site, once: Capacitor keeps it until the new page asks
+  // (native-shell.tsx). The cookie that proves this app started the sign-in
+  // has to be on disk by then (MainActivity.onPause writes it when the tab
+  // opens), or Supabase refuses the code.
+  const returnToClosedApp = async (name, code, closed, pidBefore) => {
+    page.close();
+    sendReturnLink(code);
+    page = await connect();
+    const triedToo = Boolean(await waitFor(page, codeTried, 45_000));
+    const cookieKept = await page.run(`document.cookie.includes("ci_verifier=${stamp}")`).catch(() => false);
+    // The link stays with an app it started: no page may send it a second time.
+    await page.run("window.__ciStays = true").catch(() => {});
+    await sleep(3000);
+    const stays = await page.run("window.__ciStays === true").catch(() => false);
+    capture(`06c-${code}`);
+    check(
+      name,
+      closed && triedToo && cookieKept && stays && copiesOfTheApp() === 1,
+      `${await page.run("location.href").catch((e) => e.message)}${stays ? "" : " (did not stay)"}; cookie from before ${cookieKept ? "kept" : "LOST"}; ${copiesOfTheApp()} MainActivity record(s); ${closed ? await howItEnded(pidBefore) : "the app was NOT closed"}`,
+    );
+  };
+  if (hasChrome) {
+    await dismissSystemDialogs();
+    await page.run(`document.cookie = "ci_verifier=${stamp}; path=/; max-age=900; secure; samesite=lax"`);
+    const covered = await openTab();
+    const pidUnderChrome = appPid();
+    // ("am kill" only takes an app Android itself would close now: covered,
+    // and its state saved.)
+    const closed = await waitUntil(
+      () => {
+        sh(`am kill --user ${foregroundUser} ${PKG}`);
+        return appPid() !== pidUnderChrome;
+      },
+      30_000,
+      1000,
+    );
+    await returnToClosedApp("the return link also works when Android closed the app under Chrome", "closed-under-chrome", covered && closed, pidUnderChrome);
+    const pidBeforeStop = appPid();
+    sh(`am force-stop ${PKG}`);
+    const stopped = await waitUntil(() => !appPid(), 10_000);
+    await returnToClosedApp("and when the app was not running at all", "not-running", stopped, pidBeforeStop);
+  }
 
   // --- 9. No connection: the page that ships inside the app ---
   sh(`am force-stop ${PKG}`);
@@ -1063,6 +1165,7 @@ try {
   }
 } catch (error) {
   check("the check ran to the end", false, error?.stack?.split("\n").slice(0, 3).join(" | ") ?? String(error));
+  if (page) note("the app where it stopped", `${appPid() === page.pid ? "still the same process" : `its process ended: ${await howItEnded(page.pid)}`}; page ${page.gone ? "gone" : "connected"}; ${focusedWindow()}`);
   try {
     capture("99-where-it-stopped");
   } catch {}
