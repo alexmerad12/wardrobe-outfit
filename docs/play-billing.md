@@ -13,7 +13,7 @@ a real test purchase on a phone** (section 5).
 
 **State on 2027-01-01:** the RevenueCat project is complete (section 4, step 3), the server's key is in place and the
 site was redeployed with it (steps 4 and 5), the household's two accounts buy for free (step 6), the app's paywall is
-ON since 2026-12-30 (`play-paywall.spec.ts` 7 of 7 on linette.app), and Google's half of the real-time notifications
+ON since 2026-12-30 (`play-paywall.spec.ts` 10 of 10 on linette.app), and Google's half of the real-time notifications
 is set and tested (step 7). **One thing is missing before the purchase test: RevenueCat does not have Google's key
 yet.** The file is made; the owner drops it in himself (section 3, item 3), and Google can take up to 36 hours to
 accept it. **Don't buy anything in the app before that:** RevenueCat could not check the purchase with Google and the
