@@ -121,7 +121,7 @@ async function howItEnded(pid) {
       .find((block) => new RegExp(`\\bpid=${pid}\\b`).test(block));
   }
   const lines = (record ?? "").split("\n").map((line) => line.trim());
-  const kills = sh("logcat -d -v brief -s lowmemorykiller:I | grep -F Kill | tail -n 2").replace(/\s*\n\s*/g, " | ").trim();
+  const kills = sh("logcat -d -v brief -s lowmemorykiller:I | grep -F Kill | tail -n 2").trim().replace(/\s*\n\s*/g, " | ");
   return `${lines.filter((line) => /reason=|importance=/.test(line)).join(" ; ").slice(0, 400) || "Android kept no record of its end"}${kills ? ` ; memory killer: ${kills.slice(0, 500)}` : ""}`;
 }
 
@@ -330,12 +330,13 @@ function launch() {
 }
 /** The page to go on with, once the app is back after something else was in
  *  front of it. A phone short of memory closes apps that are covered, and
- *  this emulator has 2.4 GB: it closed the app under Chrome's tab on
- *  January 1, 2027, and the check waited for answers from a page that was
- *  gone. The app then starts over with a new page. That is Android's doing:
- *  the report says so and the check goes on there. Any other end fails: a
- *  crash, an app that stopped responding or left by itself, no record at
- *  all, or a page that is silent while the app still runs. */
+ *  this emulator has 2.4 GB. In run 53217192855 the app was gone after
+ *  Chrome's tab, and the check waited for answers from a page that no longer
+ *  existed (known-root-causes.md, 2027-01-01). The app then starts over with
+ *  a new page. That is Android's doing: the report says so and the check goes
+ *  on there. Any other end fails: a crash, an app that stopped responding or
+ *  left by itself, no record at all, or a page that is silent while the app
+ *  still runs. */
 async function pageAfter(page, what) {
   const sameProcess = appPid() === page.pid;
   if (sameProcess && (await page.run("true").catch(() => false))) return page;
@@ -650,8 +651,20 @@ try {
   // "Validated" is not enough: the emulator's lookup of a name it has
   // never resolved can still fail for some seconds (three runs opened on
   // the offline page with net::ERR_NAME_NOT_RESOLVED). Wait for the name.
-  const resolves = await waitUntil(() => /^PING \S+ \([0-9a-f.:]+\)/m.test(sh("ping -c 1 -W 2 linette.app")), 90_000, 2000);
+  const lookup = () => /^PING \S+ \([0-9a-f.:]+\)/m.test(sh("ping -c 1 -W 2 linette.app"));
+  let resolves = await waitUntil(lookup, 90_000, 2000);
   note("name lookup", resolves ? "linette.app resolves before the first launch" : "linette.app did NOT resolve within 90 seconds");
+  if (!resolves) {
+    // One emulator in eighteen never got there (2027-01-01), and every check
+    // after that failed on the offline page. Connect once more, then stop
+    // with a plain word.
+    sh("cmd connectivity airplane-mode enable");
+    await sleep(3000);
+    sh("cmd connectivity airplane-mode disable");
+    resolves = await waitUntil(lookup, 90_000, 2000);
+    note("name lookup, after airplane mode on and off", resolves ? "linette.app resolves" : "still nothing");
+    if (!resolves) throw new Error("this emulator has no working network, so nothing about the app could be checked: run the workflow again");
+  }
 
   // Let the home screen come up and settle before the app is started.
   await waitUntil(() => /launcher/i.test(focusedWindow()), 90_000, 2000);
@@ -664,10 +677,13 @@ try {
   const startOutput = launch();
   const frames = [];
   for (let i = 0; i < 9; i++) {
+    // A frame counts once the app's own window (launch screen included) is
+    // the one in front BEFORE it is taken: asked afterwards, the first frame
+    // could still be the home screen, with the app's window opening over it
+    // (brightness 102 on a fast machine, taken for a flash on 2027-01-01).
+    const app = focusedWindow().includes(PKG);
     const png = capture(i === 1 ? "01-launch-first-second" : null);
-    // A frame counts once the app's own window (launch screen included)
-    // is the one in front: before that it is still the home screen.
-    frames.push({ at: ((Date.now() - started) / 1000).toFixed(1), light: brightness(png), app: focusedWindow().includes(PKG) });
+    frames.push({ at: ((Date.now() - started) / 1000).toFixed(1), light: brightness(png), app });
     await sleep(250);
   }
   note(
@@ -697,13 +713,14 @@ try {
   }
   // The phone is in light mode. The system launch screen, then the site's
   // own, are both black: a bright frame of the app in its first seconds
-  // would be an empty white window between them. (Not with "position": a
-  // WebView that old draws the site without its styles, black launch screen
-  // included.)
+  // would be an empty white window between them. White measures 233 to 250,
+  // the launch screens 3 to 20; the home screen around a window that is still
+  // opening gives something in between. (Not with "position": a WebView that
+  // old draws the site without its styles, black launch screen included.)
   const early = frames.filter((f) => f.app && f.light >= 0).slice(0, 3);
   if (only === "position") note("launch flash", "not checked on this Android");
   else if (early.length === 0) note("launch flash", "not checked: no screenshot of the app's first seconds on this emulator");
-  else check("no white flash in the first frames of a launch", early.every((f) => f.light < 90), early.map((f) => `${f.at}s:${f.light}`).join(" "));
+  else check("no white flash in the first frames of a launch", early.every((f) => f.light < 170), early.map((f) => `${f.at}s:${f.light}`).join(" "));
 
   if (only === "position") {
     page = await connect();
@@ -913,8 +930,14 @@ try {
   // --- 6. Cookies survive the app being closed (the session is a cookie) ---
   const stamp = `ci${Date.now()}`;
   await page.run(`document.cookie = "ci_probe=${stamp}; path=/; max-age=900; secure; samesite=lax"`);
-  sh("input keyevent KEYCODE_HOME");
-  await sleep(1500);
+  // The app writes its cookies to disk when Android pauses it
+  // (MainActivity.onPause). Nobody can close an app before that, but this
+  // script can: a fixed 1.5 s after Home was too short on a slow machine. So
+  // wait for Android's own word, then close the app at once. (320 rounds on
+  // 2027-01-01: 290 of 290 cookies kept once paused, 6 of 9 lost before.)
+  const home = Number(sh("date +%s.%N; input keyevent KEYCODE_HOME").split("\n")[0]);
+  const lastPause = () => Number(/^\s*(\d+\.\d+)/.exec(sh("logcat -d -b events -v epoch | grep wm_on_paused_called | grep app.linette.MainActivity | tail -n 1"))?.[1] ?? 0);
+  const paused = await waitUntil(() => lastPause() > home, 20_000, 250);
   sh(`am force-stop ${PKG}`);
   page.close();
   await sleep(500);
@@ -922,7 +945,11 @@ try {
   page = await connect();
   await waitFor(page, `location.origin === ${JSON.stringify(SITE)} && document.readyState === "complete"`, 60_000);
   const kept = await page.run(`document.cookie.includes("ci_probe=${stamp}")`);
-  check("a cookie set a second before the app was closed is still there at the next launch", kept);
+  check(
+    "a cookie set right before the app was closed is still there at the next launch",
+    paused && kept,
+    paused ? "closed as soon as Android had paused the app" : "Android did not pause the app within 20 seconds of Home",
+  );
   await page.run('document.cookie = "ci_probe=; path=/; max-age=0; secure; samesite=lax"');
   await waitFor(page, splashGone, 30_000);
 
@@ -1131,6 +1158,33 @@ try {
     sh(`am force-stop ${PKG}`);
     const stopped = await waitUntil(() => !appPid(), 10_000);
     await returnToClosedApp("and when the app was not running at all", "not-running", stopped, pidBeforeStop);
+    // That link stays with the app's screen: when Android closes the app in
+    // the background and the person comes back to it, the app starts with the
+    // old link again. Its code is used up, so the site must leave it alone and
+    // open on its first page (withReturnLink in src/lib/app-google-sign-in.ts).
+    const pidOfTheLink = appPid();
+    sh("input keyevent KEYCODE_HOME");
+    await waitUntil(() => !focusedWindow().includes(PKG), 10_000);
+    const closedAgain = await waitUntil(
+      () => {
+        sh(`am kill --user ${foregroundUser} ${PKG}`);
+        return appPid() !== pidOfTheLink;
+      },
+      30_000,
+      1000,
+    );
+    page.close();
+    // As a tap on its icon does (after launch() Android hands no link over).
+    sh(`monkey -p ${PKG} -c android.intent.category.LAUNCHER 1`);
+    page = await connect();
+    await waitFor(page, `location.origin === ${JSON.stringify(SITE)} && document.readyState === "complete"`, 60_000);
+    const handedOver = await page.run("Capacitor.Plugins.App.getLaunchUrl().then((l) => (l && l.url) || 'none')").catch((e) => e.message);
+    await sleep(3000);
+    check(
+      "an old return link is not used again when Android reopens the app",
+      closedAgain && (await pagePath(page)) === "/launch",
+      `${await page.run("location.href").catch((e) => e.message)}; the link Android handed over: ${handedOver}; ${closedAgain ? await howItEnded(pidOfTheLink) : "the app was NOT closed"}`,
+    );
   }
 
   // --- 9. No connection: the page that ships inside the app ---

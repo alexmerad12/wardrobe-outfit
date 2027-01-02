@@ -165,7 +165,14 @@ finishing in the app. On 2026-11-19 an
 `app.linette://` entry sat in Supabase's allow list for about 20 minutes, then was removed (the bullet on custom
 schemes below says why).
 
-Before that the button was hidden: Google refuses its web sign-in inside a WebView, and the round trip through the phone's
+**The app closed while the person is at Google (2027-01-01).** A phone short of memory may close the app under Chrome's
+tab. Played on the emulator for the first time that day, with the app closed under Chrome and with the app not running at
+all: 8 of 8 copies each time (run 53220073572). The link starts the app, the code reaches the site, the cookie that holds
+the PKCE verifier is still there, and there is one copy of the app. Both are checks of every build since. One fault on the
+site's side came out of it: a link that had started the app was used again at every later start, and cancelled the next
+Google sign-in. Fixed and live the same day (`withReturnLink`; `known-root-causes.md`).
+
+Before 2026-11-19 the button was hidden: Google refuses its web sign-in inside a WebView, and the round trip through the phone's
 browser would end in the browser, which does not hold the app's session. Two ways to bring it back:
 
 - Native: `@capgo/capacitor-social-login` (Credential Manager) and Supabase's `signInWithIdToken`:
