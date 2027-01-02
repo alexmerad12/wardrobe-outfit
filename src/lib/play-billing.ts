@@ -198,6 +198,43 @@ export function trialDaysFromPeriod(iso: string | null | undefined): number | nu
   return days > 0 ? days : null;
 }
 
+/**
+ * What RevenueCat's error after "Continue" means (its PURCHASES_ERROR_CODE).
+ * Null: no purchase was confirmed, and it can still have been paid, because
+ * an error also comes when the phone loses its connection after Google took
+ * the money. The screen must not call that a failed purchase.
+ */
+export function purchaseEnding(err: unknown): "cancelled" | "owned" | "pending" | null {
+  const error = err as { code?: unknown; userCancelled?: unknown; data?: { code?: unknown } } | null;
+  // The plugin's own wrapper would flag it; called directly, the code is all there is.
+  if (error?.userCancelled === true) return "cancelled";
+  const code = String(error?.code ?? error?.data?.code ?? "");
+  if (code === "1") return "cancelled";
+  if (code === "6") return "owned";
+  if (code === "20") return "pending";
+  return null;
+}
+
+/** Long enough for RevenueCat's webhook to have written the purchase. */
+const LEFT_OPEN_FOR = 24 * 60 * 60 * 1000;
+
+/** What the phone keeps while Google's payment screen is open. */
+export function startedPurchase(userId: string, now: number): string {
+  return JSON.stringify({ userId, at: now });
+}
+
+/** Did this account start a purchase here whose end the page never saw?
+ *  Android can close the app while another screen covers it. */
+export function isLeftOpen(stored: string | null, userId: string, now: number): boolean {
+  try {
+    const started = JSON.parse(stored ?? "") as { userId?: unknown; at?: unknown } | null;
+    if (started?.userId !== userId || typeof started.at !== "number") return false;
+    return Math.abs(now - started.at) < LEFT_OPEN_FOR;
+  } catch {
+    return false;
+  }
+}
+
 /** "Save N%": a year of the weekly price against the annual price. */
 export function savePercent(weeklyPrice: number, annualPrice: number): number | null {
   if (!(weeklyPrice > 0) || !(annualPrice > 0)) return null;

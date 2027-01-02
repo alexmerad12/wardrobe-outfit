@@ -29,7 +29,9 @@ import { invalidatePreferences } from "@/lib/preferences-client";
 import { isShellUserAgent } from "@/lib/native-shell";
 import {
   buyPlayPlan,
+  forgetPurchase,
   loadPlayPlans,
+  purchaseLeftOpen,
   restorePlayPurchases,
   syncPlayAccess,
   type PlayPlans,
@@ -50,6 +52,21 @@ type PlayStore =
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+// The server reads the purchase from RevenueCat, which can lag Google Play
+// by a few seconds: ask a few times before saying it is pending.
+async function enterOncePaid(tries = 5): Promise<boolean> {
+  for (let attempt = 0; attempt < tries; attempt++) {
+    if (attempt > 0) await sleep(2000);
+    if (await syncPlayAccess().catch(() => false)) {
+      // Full navigation so the proxy re-checks access on the way.
+      // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+      window.location.href = "/";
+      return true;
+    }
+  }
+  return false;
+}
+
 const BRAND_PALETTE: Palette = [
   "#ffffff",
   "#f4f4f4",
@@ -64,19 +81,23 @@ export default function PaywallPage() {
   const { t } = useLocale();
   const [selected, setSelected] = React.useState<Plan>("annual");
   const [submitting, setSubmitting] = React.useState(false);
+  // The key of a message, translated where it is shown.
   const [error, setError] = React.useState<string | null>(null);
   const [signingOut, setSigningOut] = React.useState(false);
   const [play, setPlay] = React.useState<PlayStore>({ state: "waiting" });
   const [restoring, setRestoring] = React.useState(false);
+  // A payment was made, or may have been: the button says we are checking.
+  const [checking, setChecking] = React.useState(false);
 
   // In the app: ask Google Play for the plans and their prices.
   React.useEffect(() => {
     if (!isShellUserAgent(navigator.userAgent)) return;
     let cancelled = false;
     (async () => {
+      let userId: string | undefined;
       try {
         const { data } = await createClient().auth.getUser();
-        const userId = data.user?.id;
+        userId = data.user?.id;
         if (!userId) throw new Error("no signed-in account");
         const plans = await loadPlayPlans(userId);
         if (cancelled) return;
@@ -86,27 +107,23 @@ export default function PaywallPage() {
       } catch (err) {
         console.error("[paywall] Google Play plans not loaded:", err);
         if (!cancelled) setPlay({ state: "unavailable" });
+        return;
       }
+      // A purchase Android interrupted (src/lib/play-purchases.ts): ask the
+      // server about it before asking this person for money again.
+      if (!purchaseLeftOpen(userId)) return;
+      setChecking(true);
+      if (await enterOncePaid()) return;
+      // Gone from this page meanwhile: the next visit asks again.
+      if (cancelled) return;
+      forgetPurchase();
+      setError("paywall.playError");
+      setChecking(false);
     })();
     return () => {
       cancelled = true;
     };
   }, []);
-
-  // The server reads the purchase from RevenueCat, which can lag Google
-  // Play by a few seconds: ask a few times before saying it is pending.
-  async function enterOncePaid(): Promise<boolean> {
-    for (let attempt = 0; attempt < 5; attempt++) {
-      if (attempt > 0) await sleep(2000);
-      if (await syncPlayAccess().catch(() => false)) {
-        // Full navigation so the proxy re-checks access on the way.
-        // eslint-disable-next-line @next/next/no-location-assign-relative-destination
-        window.location.href = "/";
-        return true;
-      }
-    }
-    return false;
-  }
 
   async function onBuyInApp() {
     if (play.state !== "ready") return;
@@ -116,19 +133,25 @@ export default function PaywallPage() {
     setError(null);
     try {
       const outcome = await buyPlayPlan(play.userId, plan);
-      if (outcome === "cancelled") {
-        setSubmitting(false);
-        return;
-      }
-      if (!(await enterOncePaid())) {
-        setError(t("paywall.playPending"));
-        setSubmitting(false);
+      if (outcome === "bought") {
+        setChecking(true);
+        if (await enterOncePaid()) return;
+        setError("paywall.playPending");
+      } else if (outcome === "owned") {
+        // This Google account already pays for Linette: for this account, or
+        // for another one, and then only the person may move it (Restore).
+        setChecking(true);
+        if (await enterOncePaid(1)) return;
+        setError("paywall.playOwned");
+      } else if (outcome === "pending") {
+        setError("paywall.playPending");
       }
     } catch (err) {
       console.error(err);
-      setError(t("paywall.playError"));
-      setSubmitting(false);
+      setError("paywall.playError");
     }
+    setChecking(false);
+    setSubmitting(false);
   }
 
   async function onRestore() {
@@ -137,7 +160,7 @@ export default function PaywallPage() {
     setError(null);
     try {
       await restorePlayPurchases(play.userId);
-      if (!(await syncPlayAccess())) setError(t("paywall.restoreNone"));
+      if (!(await syncPlayAccess())) setError("paywall.restoreNone");
       else {
         // eslint-disable-next-line @next/next/no-location-assign-relative-destination
         window.location.href = "/";
@@ -145,7 +168,7 @@ export default function PaywallPage() {
       }
     } catch (err) {
       console.error(err);
-      setError(t("paywall.playError"));
+      setError("paywall.playError");
     }
     setRestoring(false);
   }
@@ -194,7 +217,7 @@ export default function PaywallPage() {
       window.location.href = url;
     } catch (err) {
       console.error(err);
-      setError(t("paywall.checkoutError"));
+      setError("paywall.checkoutError");
       setSubmitting(false);
     }
   }
@@ -318,7 +341,7 @@ export default function PaywallPage() {
               <li>{t("paywall.benefitCancel")}</li>
             </ul>
 
-            {error && <div className="pw-error">{error}</div>}
+            {error && <div className="pw-error">{t(error)}</div>}
             {play.state === "unavailable" && (
               <div className="pw-error shell-only">{t("paywall.playUnavailable")}</div>
             )}
@@ -338,10 +361,15 @@ export default function PaywallPage() {
               disabled={
                 submitting ||
                 restoring ||
+                checking ||
                 !(selected === "annual" ? playPlans?.annual : playPlans?.weekly)
               }
             >
-              {submitting ? t("paywall.playOpening") : t("paywall.continueCta")}
+              {checking
+                ? t("paywall.restoring")
+                : submitting
+                  ? t("paywall.playOpening")
+                  : t("paywall.continueCta")}
             </button>
 
             <p className="pw-disclosure web-only">{t("paywall.disclosure")}</p>
@@ -353,7 +381,7 @@ export default function PaywallPage() {
               type="button"
               className="pw-signout shell-only"
               onClick={onRestore}
-              disabled={restoring || submitting || play.state !== "ready"}
+              disabled={restoring || checking || submitting || play.state !== "ready"}
             >
               {restoring ? t("paywall.restoring") : t("paywall.restore")}
             </button>

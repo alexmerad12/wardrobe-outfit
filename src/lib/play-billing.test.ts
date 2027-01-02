@@ -1,10 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
+  isLeftOpen,
   isUuid,
   mayOverwrite,
   planFromPlayProduct,
   playStateFromSubscriber,
+  purchaseEnding,
   savePercent,
+  startedPurchase,
   trialDaysFromPeriod,
   userIdsFromEvent,
   type RcSubscriber,
@@ -208,6 +211,43 @@ describe("mayOverwrite", () => {
     expect(mayOverwrite({ source: "stripe", status: "canceled" }, { source: "play", active: false })).toBe(true);
     expect(mayOverwrite({ source: "stripe", status: "past_due" }, { source: "play", active: true })).toBe(true);
     expect(mayOverwrite({ source: "stripe", status: "active" }, { source: "play", active: true })).toBe(true);
+  });
+});
+
+describe("purchaseEnding", () => {
+  it("knows the endings that need their own words", () => {
+    expect(purchaseEnding({ code: "1", message: "Purchase was cancelled." })).toBe("cancelled");
+    expect(purchaseEnding({ userCancelled: true })).toBe("cancelled");
+    expect(purchaseEnding({ data: { code: 6 } })).toBe("owned");
+    expect(purchaseEnding({ code: "20" })).toBe("pending");
+  });
+
+  it("calls nothing else an ending: the money may have been taken", () => {
+    // 2: the store had a problem. 10: no network. 15: one is already open.
+    for (const code of ["2", "10", "15"]) expect(purchaseEnding({ code })).toBeNull();
+    for (const err of [null, undefined, "boom", new Error("boom"), {}]) expect(purchaseEnding(err)).toBeNull();
+  });
+});
+
+describe("isLeftOpen", () => {
+  const HOUR = 60 * 60 * 1000;
+  const note = startedPurchase(USER, NOW);
+
+  it("is the same account's purchase, for a day", () => {
+    expect(isLeftOpen(note, USER, NOW)).toBe(true);
+    expect(isLeftOpen(note, USER, NOW + 23 * HOUR)).toBe(true);
+    expect(isLeftOpen(note, USER, NOW + 24 * HOUR)).toBe(false);
+  });
+
+  it("is never another account's on the same phone", () => {
+    expect(isLeftOpen(note, OTHER, NOW)).toBe(false);
+  });
+
+  it("does not trust a clock that was set back, or a broken note", () => {
+    expect(isLeftOpen(note, USER, NOW - 25 * HOUR)).toBe(false);
+    for (const broken of [null, "", "{", "null", "[]", "1", `{"userId":"${USER}"}`, `{"at":${NOW}}`]) {
+      expect(isLeftOpen(broken, USER, NOW)).toBe(false);
+    }
   });
 });
 

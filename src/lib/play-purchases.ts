@@ -9,7 +9,7 @@
 //
 // The customer id at RevenueCat is ALWAYS the Supabase user id: that is how
 // the server finds the account a purchase belongs to (play-billing.ts).
-import { savePercent, trialDaysFromPeriod } from "./play-billing";
+import { isLeftOpen, purchaseEnding, savePercent, startedPurchase, trialDaysFromPeriod } from "./play-billing";
 import { shellPlugins, type PlayPackage, type ShellPlugins } from "./native-shell";
 
 type Purchases = NonNullable<ShellPlugins["Purchases"]>;
@@ -101,26 +101,49 @@ export async function loadPlayPlans(userId: string): Promise<PlayPlans> {
   };
 }
 
-/** RevenueCat's code for "the person closed Google's sheet". The plugin's
- *  own wrapper would flag it; called directly, the code is all there is. */
-function isCancelled(err: unknown): boolean {
-  const error = err as { code?: unknown; userCancelled?: unknown; data?: { code?: unknown } };
-  if (error?.userCancelled === true) return true;
-  return String(error?.code ?? error?.data?.code ?? "") === "1";
+/** A purchase in progress, kept on the phone: Android can close the app
+ *  while Google's payment screen, or a bank's, covers it. The payment then
+ *  goes through without this page, which would ask for money again. */
+const STARTED_KEY = "linette_play_purchase";
+
+/** Did this account start a purchase on this phone that was never answered?
+ *  RevenueCat's library reports it by itself once the store is open again. */
+export function purchaseLeftOpen(userId: string): boolean {
+  try {
+    return isLeftOpen(localStorage.getItem(STARTED_KEY), userId, Date.now());
+  } catch {
+    return false;
+  }
 }
 
-/** Open Google Play's purchase sheet for a plan. */
+export function forgetPurchase(): void {
+  try {
+    localStorage.removeItem(STARTED_KEY);
+  } catch {}
+}
+
+/**
+ * Open Google Play's purchase sheet for a plan. "owned": this Google account
+ * already pays for Linette. "pending": a slow way to pay, which Google
+ * confirms later. Throws when nothing was confirmed: the money may still
+ * have been taken, so the purchase stays on file for the next start.
+ */
 export async function buyPlayPlan(
   userId: string,
   plan: PlayPlan,
-): Promise<"bought" | "cancelled"> {
+): Promise<"bought" | "cancelled" | "owned" | "pending"> {
   const purchases = await openStore(userId);
+  try {
+    localStorage.setItem(STARTED_KEY, startedPurchase(userId, Date.now()));
+  } catch {}
   try {
     await purchases.purchasePackage!({ aPackage: plan.pkg });
     return "bought";
   } catch (err) {
-    if (isCancelled(err)) return "cancelled";
-    throw err;
+    const ending = purchaseEnding(err);
+    if (!ending) throw err;
+    if (ending !== "pending") forgetPurchase();
+    return ending;
   }
 }
 
@@ -140,5 +163,7 @@ export async function syncPlayAccess(): Promise<boolean> {
   const res = await fetch("/api/play/sync", { method: "POST" });
   if (!res.ok) throw new Error(`sync answered ${res.status}`);
   const body = (await res.json().catch(() => ({}))) as { active?: unknown };
-  return body.active === true;
+  const active = body.active === true;
+  if (active) forgetPurchase();
+  return active;
 }

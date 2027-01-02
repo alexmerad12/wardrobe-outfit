@@ -1,4 +1,4 @@
-import { test, expect, type Browser, type Page } from "@playwright/test";
+import { test, expect, type Browser, type BrowserContext, type Page } from "@playwright/test";
 import { assertE2EAccount, signIn } from "./auth";
 
 // The paywall inside the Android app sells through Google Play, never
@@ -23,7 +23,10 @@ const APP_UA =
 
 type Call = { method: string; options?: Record<string, unknown> };
 type Store = { calls: Call[] };
-type StoreOptions = { purchase: "ok" | "closed" | "fails"; trial: boolean };
+// "interrupted": Android closes the app under Google's payment screen, so the
+// page never gets an answer. The codes are RevenueCat's (PURCHASES_ERROR_CODE).
+type Purchase = "ok" | "closed" | "fails" | "interrupted" | "owned" | "pending";
+type StoreOptions = { purchase: Purchase; trial: boolean };
 
 function installFakeStore(options: StoreOptions) {
   const store: Store = { calls: [] };
@@ -73,6 +76,9 @@ function installFakeStore(options: StoreOptions) {
           store.calls.push({ method: "purchasePackage", options: { identifier: o.aPackage.identifier } });
           if (options.purchase === "closed") throw { code: "1", message: "Purchase was cancelled." };
           if (options.purchase === "fails") throw { code: "2", message: "There was a problem with the store." };
+          if (options.purchase === "owned") throw { code: "6", message: "This product is already active for the user." };
+          if (options.purchase === "pending") throw { code: "20", message: "The payment is pending." };
+          if (options.purchase === "interrupted") return new Promise(() => {});
           return {};
         },
         restorePurchases: async () => {
@@ -86,6 +92,35 @@ function installFakeStore(options: StoreOptions) {
 
 const storeCalls = (page: Page) =>
   page.evaluate(() => (window as unknown as { __store: Store }).__store.calls);
+
+/** One run of the app on this phone: a new page, so what the site keeps on
+ *  the device is still there and what it keeps for a session is gone.
+ *  `syncAnswers`: what the server says after each question, "has access" or
+ *  not; the last answer repeats. */
+async function startApp(context: BrowserContext, syncAnswers: boolean[]) {
+  const page = await context.newPage();
+  const requests: string[] = [];
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (url.pathname.startsWith("/api/")) requests.push(`${request.method()} ${url.pathname}`);
+  });
+  const answers = [...syncAnswers];
+  await page.route("**/api/play/sync", (route) =>
+    route.fulfill({ json: { active: answers.length > 1 ? answers.shift() : answers[0] } }),
+  );
+  return { page, requests };
+}
+
+/** The app going home: access is confirmed. (This server sends the unpaid
+ *  test account straight back, which is not what is checked here.) */
+const goesHome = (page: Page) =>
+  page.waitForRequest((request) => new URL(request.url()).pathname === "/" && request.isNavigationRequest(), {
+    timeout: 30_000,
+  });
+
+const syncs = (requests: string[]) => requests.filter((r) => r === "POST /api/play/sync").length;
+
+const NOT_CONFIRMED = /Google Play hasn't confirmed a purchase|Google Play n'a pas confirmé d'achat/;
 
 /** A signed-in page of "the app" standing on the paywall, or null when
  *  this server lets the account through (see the top of the file). */
@@ -108,17 +143,7 @@ async function paywallInApp(
       sessionStorage.setItem("linette_splash_seen", "1");
     } catch {}
   });
-  const page = await context.newPage();
-  const requests: string[] = [];
-  page.on("request", (request) => {
-    const url = new URL(request.url());
-    if (url.pathname.startsWith("/api/")) requests.push(`${request.method()} ${url.pathname}`);
-  });
-  // The server's answer after a purchase or a restore, one per call.
-  const answers = [...(options.syncAnswers ?? [true])];
-  await page.route("**/api/play/sync", (route) =>
-    route.fulfill({ json: { active: answers.length > 1 ? answers.shift() : answers[0] } }),
-  );
+  const { page, requests } = await startApp(context, options.syncAnswers ?? [true]);
 
   await signIn(page);
   await page.goto("/paywall");
@@ -194,15 +219,13 @@ test("Continue buys the chosen plan through Google Play, then the server re-read
   await expect(page.locator('[data-play-price="weekly"]')).toHaveText("CA$7.49");
 
   await page.getByRole("button", { name: /Weekly|Hebdo/ }).click();
-  const leaves = page.waitForRequest((request) => new URL(request.url()).pathname === "/" && request.isNavigationRequest());
+  const leaves = goesHome(page);
   await page.getByRole("button", { name: /^(Continue|Continuer)$/ }).click();
-  // Access confirmed: the app goes home (this server sends the unpaid test
-  // account straight back, which is not what is checked here).
   await leaves;
 
   const bought = (await storeCalls(page).catch(() => [])).filter((c) => c.method === "purchasePackage");
   // The page may already have left: the requests tell the same story.
-  expect(requests.filter((r) => r === "POST /api/play/sync").length).toBe(2);
+  expect(syncs(requests)).toBe(2);
   expect(requests).not.toContain("POST /api/checkout");
   if (bought.length) expect(bought[0].options?.identifier).toBe("$rc_weekly");
   await page.context().close();
@@ -218,7 +241,9 @@ test("closing Google's sheet is not an error; a store failure says so; nothing i
     await expect
       .poll(async () => (await storeCalls(page)).filter((c) => c.method === "purchasePackage").length)
       .toBe(1);
-    const message = page.getByText(/The purchase didn't go through|L'achat n'a pas abouti/);
+    // Not "the purchase failed": an error can also come after Google took the
+    // money (the phone lost its connection on the way back).
+    const message = page.getByText(NOT_CONFIRMED);
     if (purchase === "closed") await expect(message).toBeHidden();
     else await expect(message).toBeVisible();
     // The button is usable again, and the annual plan (the default) was the one asked for.
@@ -227,6 +252,96 @@ test("closing Google's sheet is not an error; a store failure says so; nothing i
     expect(requests).not.toContain("POST /api/play/sync");
     await page.context().close();
   }
+});
+
+test("a purchase Android interrupted lets the person in at the next start, without paying twice", async ({ browser }) => {
+  const app = await paywallInApp(browser, { purchase: "interrupted" });
+  test.skip(!app, SKIP_REASON);
+  const { page } = app!;
+  const phone = page.context();
+  await expect(page.locator('[data-play-price="annual"]')).toHaveText("CA$84.99");
+  await page.getByRole("button", { name: /^(Continue|Continuer)$/ }).click();
+  await expect
+    .poll(async () => (await storeCalls(page)).filter((c) => c.method === "purchasePackage").length)
+    .toBe(1);
+  // Google's payment screen covers the app, Android closes the app, the
+  // payment goes through.
+  await page.close();
+
+  // At the next start RevenueCat's library reports that purchase by itself,
+  // which takes a moment: the server knows it the second time it is asked.
+  const next = await startApp(phone, [false, true]);
+  const leaves = goesHome(next.page);
+  await next.page.goto("/paywall");
+  await leaves;
+  expect(syncs(next.requests)).toBe(2);
+
+  // Settled: the paywall asks nothing the time after.
+  const later = await startApp(phone, [true]);
+  await later.page.goto("/paywall");
+  await expect(later.page.locator('[data-play-price="annual"]')).toHaveText("CA$84.99");
+  await later.page.waitForTimeout(1500);
+  expect(syncs(later.requests)).toBe(0);
+  await phone.close();
+});
+
+test("an interrupted purchase nobody paid for: the paywall says what to do and sells again", async ({ browser }) => {
+  const app = await paywallInApp(browser, { purchase: "interrupted" });
+  test.skip(!app, SKIP_REASON);
+  const { page } = app!;
+  const phone = page.context();
+  await expect(page.locator('[data-play-price="annual"]')).toHaveText("CA$84.99");
+  await page.getByRole("button", { name: /^(Continue|Continuer)$/ }).click();
+  await expect
+    .poll(async () => (await storeCalls(page)).filter((c) => c.method === "purchasePackage").length)
+    .toBe(1);
+  await page.close();
+
+  const next = await startApp(phone, [false]);
+  await next.page.goto("/paywall");
+  // No second payment while the first one is being looked up.
+  await expect(
+    next.page.getByRole("button", { name: /Checking Google Play|Vérification auprès de Google Play/ }),
+  ).toBeDisabled();
+  await expect(next.page.getByText(NOT_CONFIRMED)).toBeVisible({ timeout: 20_000 });
+  await expect(next.page.getByRole("button", { name: /^(Continue|Continuer)$/ })).toBeEnabled();
+  const asked = syncs(next.requests);
+  expect(asked).toBeGreaterThan(1);
+
+  // Once is enough.
+  await next.page.reload();
+  await expect(next.page.locator('[data-play-price="annual"]')).toHaveText("CA$84.99");
+  await next.page.waitForTimeout(1500);
+  expect(syncs(next.requests)).toBe(asked);
+  await expect(next.page.getByText(NOT_CONFIRMED)).toBeHidden();
+  await phone.close();
+});
+
+test("a Google account that already pays for Linette is sent to Restore, a slow payment to wait", async ({ browser }) => {
+  const cases = [
+    { purchase: "owned", says: /already has a Linette subscription|a déjà un abonnement Linette/ },
+    { purchase: "pending", says: /still confirming your purchase|confirme encore ton achat/ },
+  ] as const;
+  for (const { purchase, says } of cases) {
+    const app = await paywallInApp(browser, { purchase, syncAnswers: [false] });
+    test.skip(!app, SKIP_REASON);
+    const { page } = app!;
+    await expect(page.locator('[data-play-price="annual"]')).toHaveText("CA$84.99");
+    await page.getByRole("button", { name: /^(Continue|Continuer)$/ }).click();
+    await expect(page.getByText(says)).toBeVisible();
+    await expect(page.getByText(NOT_CONFIRMED)).toBeHidden();
+    await expect(page.getByRole("button", { name: /Restore purchase|Restaurer l'achat/ })).toBeEnabled();
+    await page.context().close();
+  }
+
+  // It was this very account's purchase: straight in.
+  const own = await paywallInApp(browser, { purchase: "owned", syncAnswers: [true] });
+  test.skip(!own, SKIP_REASON);
+  await expect(own!.page.locator('[data-play-price="annual"]')).toHaveText("CA$84.99");
+  const leaves = goesHome(own!.page);
+  await own!.page.getByRole("button", { name: /^(Continue|Continuer)$/ }).click();
+  await leaves;
+  await own!.page.context().close();
 });
 
 test("Restore asks Google Play, and says so when this Google account has nothing", async ({ browser }) => {
