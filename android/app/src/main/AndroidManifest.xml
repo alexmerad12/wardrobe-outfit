@@ -46,12 +46,14 @@
              to MainActivity (AuthReturnActivity.java says why it can't go
              there directly). Any app could send such a link: the code in it is
              useless without the PKCE verifier the site keeps in the WebView.
-             No app.linette:// address is ever in Supabase's allow list. -->
+             No app.linette:// address is ever in Supabase's allow list.
+             No excludeFromRecents: when the link has to start the app, this
+             screen opens the app's task, and Android then left the whole app
+             out of the recent apps (2027-01-01). -->
         <activity
             android:name=".AuthReturnActivity"
             android:exported="true"
             android:noHistory="true"
-            android:excludeFromRecents="true"
             android:theme="@android:style/Theme.Translucent.NoTitleBar">
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />

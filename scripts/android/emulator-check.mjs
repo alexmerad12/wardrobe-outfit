@@ -1165,6 +1165,15 @@ try {
     const pidOfTheLink = appPid();
     sh("input keyevent KEYCODE_HOME");
     await waitUntil(() => !focusedWindow().includes(PKG), 10_000);
+    // The list behind the recent apps screen, read from Android itself: the
+    // screen covers it with a lesson the first time it opens.
+    const recentApps = sh("dumpsys activity recents").split("Visible recent tasks")[1] ?? "";
+    const listed = [...recentApps.matchAll(/cmp=app\.linette\/[\w.]+/g)].map((m) => m[0]);
+    check(
+      "an app that a return link started is in the recent apps, once",
+      listed.length === 1,
+      `${listed.length} time(s)${listed.length === 1 ? "" : `: ${recentApps.replace(/\s+/g, " ").slice(0, 500) || "no list of recent apps in Android's answer"}`}`,
+    );
     const closedAgain = await waitUntil(
       () => {
         sh(`am kill --user ${foregroundUser} ${PKG}`);
