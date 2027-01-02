@@ -392,4 +392,11 @@ test("in a browser the paywall is the website's: its prices, no Restore, no Goog
   );
   await expect(body).not.toContainText(/Google Play/, { useInnerText: true });
   await expect(page.getByRole("button", { name: /Restore purchase|Restaurer l'achat/ })).toBeHidden();
+
+  // Stripe can't be reached: the page says so and can be tried again.
+  await page.route("**/api/checkout", (route) => route.fulfill({ status: 500, json: { error: "played by the test" } }));
+  const go = page.getByRole("button", { name: /^(Continue|Continuer)$/ });
+  await go.click();
+  await expect(page.getByText(/Couldn't open checkout|Impossible d'ouvrir le paiement/)).toBeVisible();
+  await expect(go).toBeEnabled();
 });

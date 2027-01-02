@@ -32,6 +32,17 @@ the paywall.
 - **After a purchase or "Restore purchase"** the app calls `POST /api/play/sync`: the server re-reads that account at
   RevenueCat with the secret key and writes the `user_subscriptions` row. It asks up to 5 times, 2 s apart, because
   RevenueCat can lag Google Play by a few seconds.
+- **A purchase the page never heard back from** (2027-01-01): Android can close the app while Google's payment screen,
+  or a bank's app, covers it. The payment goes through all the same. `buyPlayPlan` keeps a note on the phone while a
+  purchase is open (`linette_play_purchase`: the account and the time, good for a day). The next time the paywall opens
+  for that account, its button says "Checking Google Play…", the server is asked as after any purchase, and the person
+  goes in, or reads what to do and can buy again. Once per purchase. RevenueCat's library reports such a purchase by
+  itself when the store is opened again. The app never restores by itself: a restore can take a subscription away from
+  another account.
+- **How a purchase can end** (`purchaseEnding`): closed by the person (no message), this Google account already pays for
+  Linette (code 6: straight in if it is this account's subscription, otherwise "tap Restore purchase to use it here"),
+  confirmed later by Google (code 20). Anything else reads "Google Play hasn't confirmed a purchase", never "the
+  purchase failed": an error can come after Google took the money.
 - **`POST /api/revenuecat/webhook`** does the same for every account an event names (renewal, cancellation,
   expiry, failed payment, a purchase moved to another account). The event is only a signal: the row is always
   rewritten from RevenueCat's current answer, so late, repeated or out-of-order events are harmless, and no event id
@@ -224,7 +235,13 @@ Proven (2027-01-01, production with the real keys):
   account.
 - Google Play's notifications reach the topic: the Play Console's test says "Notification test envoyée".
 
+Proven (2027-01-01, in a browser with the stand-in for the plugin): a purchase Android interrupted lets the person in at
+the next start without a second payment, is looked up once only, and says what to do when nothing was paid; a Google
+account that already pays is sent to Restore. 3 more tests in `play-paywall.spec.ts`, 10 in all, and 5 more unit tests.
+The 3 failed on the site as it was before.
+
 NOT proven, and why:
+- An interrupted purchase on a real phone: that RevenueCat's library reports it at the next start was read in its code.
 - RevenueCat accepting Google's key, and receiving Google's notifications: it does not have the key yet.
 - `product_plan_identifier`, which the code reads to tell weekly from annual: the reference's sample answer does not
   show it. Check it on the first real one.

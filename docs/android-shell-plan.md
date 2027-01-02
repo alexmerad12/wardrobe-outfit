@@ -170,7 +170,9 @@ tab. Played on the emulator for the first time that day, with the app closed und
 all: 8 of 8 copies each time (run 53220073572). The link starts the app, the code reaches the site, the cookie that holds
 the PKCE verifier is still there, and there is one copy of the app. Both are checks of every build since. One fault on the
 site's side came out of it: a link that had started the app was used again at every later start, and cancelled the next
-Google sign-in. Fixed and live the same day (`withReturnLink`; `known-root-causes.md`).
+Google sign-in. Fixed and live the same day (`withReturnLink`; `known-root-causes.md`). And one in the app: once the link
+had started it, Linette was missing from the recent apps, because the screen that receives the link asked to be left out
+of them and Android applied that to the whole app. Fixed in the source; on phones with the version after 21.
 
 Before 2026-11-19 the button was hidden: Google refuses its web sign-in inside a WebView, and the round trip through the phone's
 browser would end in the browser, which does not hold the app's session. Two ways to bring it back:

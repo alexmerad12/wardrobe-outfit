@@ -6,6 +6,19 @@ Public repo: technical facts only, no keys, accounts or client details.
 
 ## Confirmed
 
+### Someone who had just paid in the app could be asked to choose a plan again (2027-01-01)
+- **Symptom:** nobody hit it, no purchase has been made in the app yet. Found by asking where else it can hurt that Android closes the app while another screen covers it, after the Google sign-in below. Played in a browser against the live site: the 3 new tests of `play-paywall.spec.ts` failed.
+- **Cause:** the paywall asked the server about a purchase only when Google's payment screen answered the page that had opened it. Google's screen, then a bank's app, can cover Linette for minutes. If Android closes it meanwhile, that page is gone: RevenueCat's library reports the purchase at the next start, but the paywall asked nothing and showed the plans. A second tap ended in "The purchase didn't go through. Try again.", wrong as well: Google refuses a second subscription to the same Google account (RevenueCat's code 6).
+- **Fix:** the phone keeps a note while a purchase is open (`buyPlayPlan` in `src/lib/play-purchases.ts`), and the paywall asks the server about it once before it offers a plan again. The endings have their own words (`purchaseEnding` in `src/lib/play-billing.ts`), and an error is not called a failed purchase any more: it can come after Google took the money.
+- **On purpose:** the app never restores by itself. A restore can take a subscription away from another Linette account, so only a tap does it.
+- **Not seen yet:** the same thing on a real phone. That the library reports the purchase by itself was read in its code (`syncPendingPurchaseQueue` in purchases-android: it asks Google for the purchases it never sent and sends them for the signed-in account). If it didn't, the message tells the person to tap Restore, which asks Google directly.
+- **Looked at, nothing to fix:** the camera and the photo picker (the photo is lost and taken again, a page can't get it back) and the share sheet (nothing is lost).
+
+### The app was missing from the recent apps after Google's return link had started it (2027-01-01)
+- **Symptom:** nobody reported it. "No recent items" on 2 of 2 emulators once the link had started the app.
+- **Cause:** `android:excludeFromRecents="true"` on `AuthReturnActivity`. It was meant for that screen alone, which shows nothing. When the link has to start the app, that screen opens the app's task, and Android applies the attribute to the whole task. With the attribute removed, Linette is listed on 2 of 2.
+- **Fix:** the attribute is gone from the manifest. It reaches phones with the next version of the app (version 21 still has it; the icon always works). The emulator check reads Android's own list ("an app that a return link started is in the recent apps, once").
+
 ### An old Google sign-in link was used again when the app was opened again (2027-01-01)
 - **Symptom:** nobody reported it, and the database and Vercel's logs show nobody it happened to. Found while testing the way back from Google to a closed app. Signed out, the app opened on "Google sign-in didn't complete" instead of the welcome page. Next to a new sign-in, the old link went last and cancelled the new one.
 - **Cause:** when the return link (`app.linette://auth/callback?code=…`) has to START the app, Android keeps it as the reason that screen was opened, and hands it over again each time the app is closed in the background and opened again. The site remembered the used link in `sessionStorage`, which goes away with the app. Seen on the live site on 6 of 6 emulators (run #28, commit 0249a6b of a throwaway branch) and in the browser test.
