@@ -12,7 +12,7 @@ Public repo: technical facts only, no keys, accounts or client details.
 - **Fix:** the phone keeps a note while a purchase is open (`buyPlayPlan` in `src/lib/play-purchases.ts`), and the paywall asks the server about it once before it offers a plan again. The endings have their own words (`purchaseEnding` in `src/lib/play-billing.ts`), and an error is not called a failed purchase any more: it can come after Google took the money.
 - **On purpose:** the app never restores by itself. A restore can take a subscription away from another Linette account, so only a tap does it.
 - **Not seen yet:** the same thing on a real phone. That the library reports the purchase by itself was read in its code (`syncPendingPurchaseQueue` in purchases-android: it asks Google for the purchases it never sent and sends them for the signed-in account). If it didn't, the message tells the person to tap Restore, which asks Google directly.
-- **Looked at, nothing to fix:** the camera and the photo picker (the photo is lost and taken again, a page can't get it back) and the share sheet (nothing is lost).
+- **Looked at, nothing to fix:** the emailed sign-up code (signing in with the same email and password asks for that same code again, on purpose since 2026-12-30), the camera and the photo picker (the photo is lost and taken again, a page can't get it back) and the share sheet (nothing is lost).
 
 ### The app was missing from the recent apps after Google's return link had started it (2027-01-01)
 - **Symptom:** nobody reported it. "No recent items" on 2 of 2 emulators once the link had started the app.

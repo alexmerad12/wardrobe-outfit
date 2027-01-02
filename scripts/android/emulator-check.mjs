@@ -1172,7 +1172,7 @@ try {
     check(
       "an app that a return link started is in the recent apps, once",
       listed.length === 1,
-      `${listed.length} time(s)${listed.length === 1 ? "" : `: ${recentApps.replace(/\s+/g, " ").slice(0, 500) || "no list of recent apps in Android's answer"}`}`,
+      `${listed.length} time(s)${listed.length === 1 ? "" : `: ${recentApps.replace(/\s+/g, " ").slice(0, 500) || "Android lists no recent app at all"}`}`,
     );
     const closedAgain = await waitUntil(
       () => {
