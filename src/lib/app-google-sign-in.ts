@@ -24,6 +24,7 @@
 export const APP_RETURN_PATH = "/auth/app-return";
 export const APP_AUTH_RETURN = "app.linette://auth/callback";
 const APP_PACKAGE = "app.linette";
+const RETURN_LINKS_KEPT = 5;
 
 /** Where Supabase sends the person back after Google: the site's own page, with the page to open next. */
 export function appAuthRedirect(origin: string, next: string): string {
@@ -72,4 +73,23 @@ export function appAuthReturnPath(link: string | null | undefined): string | nul
   if (code) return `/auth/callback?code=${encodeURIComponent(code)}&next=${encodeURIComponent(next)}`;
   const error = read("error_description") ?? read("error") ?? "cancelled";
   return `/login?error=${encodeURIComponent(error)}`;
+}
+
+/**
+ * The return links already used (`stored`, as this function wrote it) with
+ * `link` added in front, or null when `link` is one of them. Android hands the
+ * same link over more than once: Capacitor answers with the link that started
+ * the app on every page, and when Android closes the app in the background and
+ * the person comes back to it, the app starts with that old link again, next to
+ * the link of a new sign-in if there is one. A code works once, and the old one
+ * went out last: it took the page away from the new sign-in (2027-01-01).
+ */
+export function withReturnLink(stored: string | null, link: string): string | null {
+  let used: unknown = null;
+  try {
+    used = JSON.parse(stored ?? "");
+  } catch {}
+  const links = Array.isArray(used) ? used.filter((one): one is string => typeof one === "string") : [];
+  if (links.includes(link)) return null;
+  return JSON.stringify([link, ...links].slice(0, RETURN_LINKS_KEPT));
 }

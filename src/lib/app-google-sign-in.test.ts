@@ -1,5 +1,33 @@
 import { describe, expect, it } from "vitest";
-import { APP_AUTH_RETURN, appAuthRedirect, appAuthReturnPath, appReturnIntent } from "./app-google-sign-in";
+import { APP_AUTH_RETURN, appAuthRedirect, appAuthReturnPath, appReturnIntent, withReturnLink } from "./app-google-sign-in";
+
+describe("withReturnLink", () => {
+  const link = (code: string) => `${APP_AUTH_RETURN}?code=${code}&next=%2F`;
+
+  it("remembers a new link and refuses one already used, also an older one", () => {
+    const first = withReturnLink(null, link("a"));
+    expect(first).not.toBeNull();
+    expect(withReturnLink(first, link("a"))).toBeNull();
+    const second = withReturnLink(first, link("b"));
+    expect(second).not.toBeNull();
+    // Android hands the old link over again next to the new one.
+    expect(withReturnLink(second, link("a"))).toBeNull();
+    expect(withReturnLink(second, link("b"))).toBeNull();
+    expect(withReturnLink(second, link("c"))).not.toBeNull();
+  });
+
+  it("keeps the last five only", () => {
+    let stored: string | null = null;
+    for (const code of ["1", "2", "3", "4", "5", "6"]) stored = withReturnLink(stored, link(code));
+    expect(JSON.parse(stored ?? "[]")).toEqual(["6", "5", "4", "3", "2"].map(link));
+  });
+
+  it("starts over from anything it can't read (the site kept one bare link until 2027-01-01)", () => {
+    for (const stored of ["", link("a"), "{}", "null", "5", '[5, {"a": 1}]']) {
+      expect(withReturnLink(stored, link("b"))).toBe(JSON.stringify([link("b")]));
+    }
+  });
+});
 
 describe("appAuthRedirect", () => {
   it("returns to the site's own https page, carrying the page to open next", () => {

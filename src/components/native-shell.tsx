@@ -2,9 +2,9 @@
 
 import { useEffect } from "react";
 import { barStyleFor, drawsUnderSystemBars, shellPlugins, type BarStyle } from "@/lib/native-shell";
-import { appAuthReturnPath } from "@/lib/app-google-sign-in";
+import { appAuthReturnPath, withReturnLink } from "@/lib/app-google-sign-in";
 
-// The last return link from Google's sign-in sent on to /auth/callback.
+// The return links from Google's sign-in already used (withReturnLink).
 const SIGN_IN_RETURN_KEY = "linette_sign_in_return";
 
 /**
@@ -53,14 +53,18 @@ export function NativeShell() {
     // Back from Google's sign-in in a Chrome tab (src/lib/app-google-sign-in.ts):
     // the site finishes it on its own /auth/callback. A link that started the
     // app (when Android had closed it meanwhile) comes through getLaunchUrl,
-    // which keeps answering with it on every page: its code works once, so a
-    // link already sent on isn't sent again.
+    // which keeps answering with it on every page, and the app starts with it
+    // again each time Android closes the app in the background. A code works
+    // once, so the device remembers the ones it used; a refusal can come back
+    // word for word another day, so the session forgets those.
     const finishSignIn = (link?: string) => {
       const path = appAuthReturnPath(link);
       if (!path || !link) return;
       try {
-        if (sessionStorage.getItem(SIGN_IN_RETURN_KEY) === link) return;
-        sessionStorage.setItem(SIGN_IN_RETURN_KEY, link);
+        const memory = path.startsWith("/auth/callback") ? localStorage : sessionStorage;
+        const used = withReturnLink(memory.getItem(SIGN_IN_RETURN_KEY), link);
+        if (!used) return;
+        memory.setItem(SIGN_IN_RETURN_KEY, used);
       } catch {}
       window.location.assign(path);
     };

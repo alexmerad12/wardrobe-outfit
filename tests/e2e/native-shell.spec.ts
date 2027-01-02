@@ -24,8 +24,10 @@ const barStyles = async (page: Page) =>
   (await probe(page)).filter((c) => c.plugin === "SystemBars").map((c) => c.options?.style);
 
 // `browser`: the app build has the browser plugin (Google's sign-in in a
-// Chrome tab); version 15 has not.
-function installFakeBridge(options?: { browser?: boolean }) {
+// Chrome tab); version 15 has not. `launchLink`: the link that started the
+// app. `links`: what Android hands over in this run of the app, the link that
+// started it included; Capacitor keeps them for the first page that listens.
+function installFakeBridge(options?: { browser?: boolean; launchLink?: string; links?: string[] }) {
   const state: ShellProbe = { calls: [], back: null, urlOpen: null };
   const record = (plugin: string, method: string) => async (options?: Record<string, unknown>) => {
     state.calls.push({ plugin, method, options });
@@ -39,8 +41,17 @@ function installFakeBridge(options?: { browser?: boolean }) {
       App: {
         addListener: (event: string, listener: (event: { canGoBack?: boolean; url?: string }) => void) => {
           if (event === "appUrlOpen") state.urlOpen = listener;
+          if (event === "appUrlOpen" && options?.links && !sessionStorage.getItem("fake-bridge-links")) {
+            sessionStorage.setItem("fake-bridge-links", "handed over");
+            for (const url of options.links) setTimeout(() => listener({ url }), 0);
+          }
           if (event === "backButton") state.back = listener;
           return { remove: async () => {} };
+        },
+        // The link that started the app, on every page and after the links above.
+        getLaunchUrl: async () => {
+          await new Promise((done) => setTimeout(done, 20));
+          return options?.launchLink ? { url: options.launchLink } : undefined;
         },
         minimizeApp: record("App", "minimizeApp"),
       },
@@ -164,6 +175,52 @@ test("an app build with the browser plugin opens Google's sign-in in a Chrome ta
   // The sign-in page's own error line (Next's route announcer is a second role="alert").
   await expect(page.locator("p.auth-error[role=alert]")).toBeVisible();
   await page.context().close();
+});
+
+test("a return link that started the app is used once, also after Android closes the app and it opens again", async ({ browser }) => {
+  // Android closed the app while Google's page was open, so the link starts
+  // it. Each page is one run of the app: cookies and what the device
+  // remembers stay, the session's own memory doesn't.
+  const context = await browser.newContext({ userAgent: APP_UA, viewport: { width: 412, height: 915 } });
+  const sent: string[] = [];
+  context.on("request", (request) => {
+    const url = new URL(request.url());
+    if (url.pathname === "/auth/callback") sent.push(url.searchParams.get("code") ?? "");
+  });
+  const link = (code: string) => `app.linette://auth/callback?code=${code}&next=%2F`;
+  const runOfTheApp = async (...links: string[]) => {
+    const page = await context.newPage();
+    await page.addInitScript(installFakeBridge, { browser: true, launchLink: link("e2e-first"), links: links.map(link) });
+    await page.goto("/", { waitUntil: "commit" });
+    return page;
+  };
+  // The site has set itself up in the app, and had time to read the launch link.
+  const settled = async (page: Page) => {
+    await page.waitForLoadState("load");
+    await page.waitForFunction(() => (window as unknown as { __shell: ShellProbe }).__shell.back !== null);
+    await page.waitForTimeout(1500);
+    return new URL(page.url()).pathname;
+  };
+
+  const first = await runOfTheApp("e2e-first");
+  await expect(first).toHaveURL(/\/login\?error=/);
+  expect(await settled(first)).toBe("/login");
+  expect(sent).toEqual(["e2e-first"]);
+  await first.close();
+
+  // Android hands the same link over when it starts the app again from the
+  // recent apps. Its code is used up: the app opens on its front door.
+  const reopened = await runOfTheApp("e2e-first");
+  expect(await settled(reopened)).toBe("/launch");
+  expect(sent).toEqual(["e2e-first"]);
+  await reopened.close();
+
+  // A new sign-in comes back next to the old link: only the new one goes on.
+  const again = await runOfTheApp("e2e-first", "e2e-second");
+  await expect(again).toHaveURL(/\/login\?error=/);
+  expect(await settled(again)).toBe("/login");
+  expect(sent).toEqual(["e2e-first", "e2e-second"]);
+  await context.close();
 });
 
 test("the page Supabase returns to hands the code to the app's own package only", async ({ request }) => {
